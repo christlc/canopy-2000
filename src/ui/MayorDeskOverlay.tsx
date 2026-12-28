@@ -65,7 +65,8 @@ export function MayorDeskOverlay({ onStopFollow, onCycleFollow }: MayorDeskOverl
   const showPumpDispatch =
     world.activeEvent === 'cloudburst' ||
     world.activeEvent === 'storm_surge' ||
-    world.metrics.floodedTiles > 0;
+    world.metrics.floodedTiles > 0 ||
+    world.metrics.spongeCapacityPct < 75;
   const showGridDispatch = world.metrics.brownoutRatio > 0.05;
   const hasEmergency = showCoolingDispatch || showPumpDispatch || showGridDispatch;
   const inTerraform = Boolean(world.terraformMode);
@@ -153,7 +154,7 @@ export function MayorDeskOverlay({ onStopFollow, onCycleFollow }: MayorDeskOverl
             </button>
           )}
 
-          {activeChallenge && !scenario && (
+          {activeChallenge && !scenario && !hasEmergency && !inTerraform && (
             <div
               id="challenge-hud-pill"
               className="challenge-pill hud-panel"

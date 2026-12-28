@@ -1,6 +1,6 @@
 import { smoothNoise2D } from './prng';
 import { DIFFICULTY_PROFILES, GRID_SIZE, type FiscalDifficulty, type MapPresetId, type WorldState } from './types';
-import { applyToolToTile, createEmptyWorld, idxOf, inBounds } from './world';
+import { applyToolToTile, CARDINAL_DIRS, createEmptyWorld, idxOf, inBounds, isTileInOwnedParcel } from './world';
 import { recomputeFlowGraph } from './systems/hydrology';
 import { refreshDerivedSystems, stepSimulation } from './engine';
 
@@ -408,17 +408,23 @@ export function createWorldFromPreset(
   // Place starter Wind Turbine + Grid Battery on a visible elevated terrace inside the central owned parcel
   const cx = Math.floor(effectiveSize / 2);
   const cy = Math.floor(effectiveSize / 2);
-  const searchRadius = effectiveSize >= 48 ? 6 : 9;
+  const searchRadius = effectiveSize >= 48 ? 7 : 9;
   let bestIdx = -1;
   let bestScore = -Infinity;
-  for (let y = 5; y < effectiveSize - 5; y++) {
-    for (let x = 5; x < effectiveSize - 5; x++) {
+  for (let y = 3; y < effectiveSize - 3; y++) {
+    for (let x = 3; x < effectiveSize - 3; x++) {
+      if (!isTileInOwnedParcel(world, x, y)) continue;
       const idx = idxOf(x, y, effectiveSize);
       const elev = world.elevation[idx];
       if (elev === 0) continue;
       const dist = Math.hypot(x - cx, y - cy);
       if (dist > searchRadius) continue;
-      const score = elev * 10 - dist * 0.8;
+      const hasOwnedNeighbor = CARDINAL_DIRS.some(([dx, dy]) => {
+        const nx = x + dx;
+        const ny = y + dy;
+        return inBounds(nx, ny, effectiveSize) && isTileInOwnedParcel(world, nx, ny) && world.elevation[idxOf(nx, ny, effectiveSize)] > 0;
+      });
+      const score = elev * 10 - dist * 0.8 + (hasOwnedNeighbor ? 4 : 0);
       if (score > bestScore) {
         bestScore = score;
         bestIdx = idx;
@@ -429,9 +435,18 @@ export function createWorldFromPreset(
     const rx = bestIdx % effectiveSize;
     const ry = Math.floor(bestIdx / effectiveSize);
     applyToolToTile(world, rx, ry, 'wind_turbine', { free: true });
-    if (inBounds(rx + 1, ry, effectiveSize) && world.elevation[idxOf(rx + 1, ry, effectiveSize)] > 0) {
-      applyToolToTile(world, rx + 1, ry, 'battery_bank', { free: true });
-      world.metrics.batteryStoredMWh = 100;
+    for (const [dx, dy] of CARDINAL_DIRS) {
+      const bx = rx + dx;
+      const by = ry + dy;
+      if (
+        inBounds(bx, by, effectiveSize) &&
+        isTileInOwnedParcel(world, bx, by) &&
+        world.elevation[idxOf(bx, by, effectiveSize)] > 0
+      ) {
+        applyToolToTile(world, bx, by, 'battery_bank', { free: true });
+        world.metrics.batteryStoredMWh = 100;
+        break;
+      }
     }
   }
 

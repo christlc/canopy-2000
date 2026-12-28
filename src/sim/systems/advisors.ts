@@ -319,14 +319,20 @@ export function stepAdvisorsAndFeed(world: WorldState): void {
       targetTile: lowWorkerShortageIdx,
     });
   } else {
-    let arcologyHint = 'Canopy Arcology unlocked!';
+    let goalHint = 'Canopy Arcology unlocked!';
     if (!metrics.arcologyUnlocked) {
-      const missing: string[] = [];
-      if (metrics.population < 2200) missing.push('2,200 pop');
-      if (100 - metrics.carPct < 72) missing.push('72% green mode');
-      if (metrics.cleanEnergyPct < 85) missing.push('85% clean grid');
-      if (metrics.resilienceScore < 72) missing.push('72 resilience');
-      arcologyHint = `Reach ${missing.join(', ')} to unlock Canopy Arcology.`;
+      if (metrics.population < 120) {
+        goalHint = `Grow to 120 pop to reach Milestone Tier 1 (unlocks Tramways & Mayor's Hall + §350 grant).`;
+      } else if (metrics.population < 320) {
+        goalHint = `Grow to 320 pop to reach Milestone Tier 2 (unlocks Conservatory & Wetlands + §500 grant).`;
+      } else {
+        const missing: string[] = [];
+        if (metrics.population < 2200) missing.push('2,200 pop');
+        if (100 - metrics.carPct < 72) missing.push('72% green mode');
+        if (metrics.cleanEnergyPct < 85) missing.push('85% clean grid');
+        if (metrics.resilienceScore < 72) missing.push('72 resilience');
+        goalHint = `Reach ${missing.join(', ')} to unlock Canopy Arcology.`;
+      }
     }
     advisors.push({
       id: 'adv-budget-ok',
@@ -334,7 +340,7 @@ export function stepAdvisorsAndFeed(world: WorldState): void {
       name: 'Arthur',
       role: 'City Treasurer',
       severity: 'positive',
-      text: `Healthy surplus of +§${metrics.netCashflow}/mo. ${arcologyHint}`,
+      text: `Healthy surplus of +§${metrics.netCashflow}/mo. ${goalHint}`,
     });
   }
 

@@ -23,6 +23,7 @@ import { issueGreenBond, repayGreenBond, stepEconomy } from '../systems/economy'
 import { recordAnnualReport, stepCivicChallenge, stepMilestones } from '../systems/milestones';
 import { stepAdvisorsAndFeed } from '../systems/advisors';
 import { DILEMMA_CATALOG, resolveDilemma } from '../systems/dilemmas';
+import { computeCityDiagnostics } from '../systems/diagnostics';
 import { createScenarioWorld, stepScenario } from '../systems/scenarios';
 
 describe('Microclimate & Urban Heat Island', () => {
@@ -1957,6 +1958,52 @@ describe('Pass B Deep Loop: Parcels, Milestones, Landmarks, Trade, Dilemmas, Sce
     const unlockRes = applyToolToTile(fresh, 7, 7, 'affordable_covenant', { affordableLockValue: false });
     expect(unlockRes.changed).toBe(true);
     expect(fresh.tiles[rehabIdx].affordableLock).toBe(false);
+  });
+
+  it('records expanded HistoryPoint telemetry across days and preserves all fields through JSON round-trip', () => {
+    const demo = createWorldFromPreset('demo_city', 2042);
+    for (let k = 0; k < 14; k++) stepSimulation(demo);
+    expect(demo.history.length).toBeGreaterThanOrEqual(2);
+    const latest = demo.history[demo.history.length - 1];
+    expect(latest.monthlyIncome).toBeGreaterThan(0);
+    expect(latest.monthlyUpkeep).toBeGreaterThan(0);
+    expect(typeof latest.netCashflow).toBe('number');
+    expect((latest.wealthLowPop ?? 0) + (latest.wealthMidPop ?? 0) + (latest.wealthHighPop ?? 0)).toBeGreaterThan(0);
+    expect(latest.affordabilityScore).toBeGreaterThan(0);
+    expect(latest.powerGenMW).toBeGreaterThan(0);
+    expect(latest.powerDemandMW).toBeGreaterThan(0);
+    expect(latest.spongeCapacityPct).toBeGreaterThan(0);
+
+    const reloaded = deserializeWorld(serializeWorld(demo));
+    refreshDerivedSystems(reloaded, true);
+    const reLatest = reloaded.history[reloaded.history.length - 1];
+    expect(reLatest.monthlyIncome).toBe(latest.monthlyIncome);
+    expect(reLatest.wealthHighPop).toBe(latest.wealthHighPop);
+    expect(reLatest.powerGenMW).toBe(latest.powerGenMW);
+
+    const diag = computeCityDiagnostics(reloaded);
+    expect(diag.totalBuiltLots).toBeGreaterThan(20);
+    expect(diag.avgLandValue).toBeGreaterThan(40);
+    expect(diag.avgPermeabilityPct).toBeGreaterThan(30);
+    expect(diag.avgShopperAccess).toBeGreaterThan(0);
+    expect(diag.avgJobAccess).toBeGreaterThan(0);
+    expect(diag.clinicCoveragePct).toBeGreaterThan(0);
+    expect(diag.schoolCoveragePct).toBeGreaterThan(0);
+    expect(diag.totalTransitRidership).toBeGreaterThan(0);
+  });
+
+  it('always spawns starter Wind Turbine and Battery Bank inside owned center parcel even when allParcelsOpen is false', () => {
+    for (const preset of ['river_delta', 'coastal_bay', 'twin_ridge'] as const) {
+      for (const size of [32, 48] as const) {
+        const w = createWorldFromPreset(preset, 2026, size, { allParcelsOpen: false, difficulty: 'standard' });
+        const hasWind = w.tiles.some((t) => t.infra === 'wind_turbine');
+        const hasBat = w.tiles.some((t) => t.infra === 'battery_bank');
+        expect(hasWind).toBe(true);
+        expect(hasBat).toBe(true);
+        expect(w.metrics.powerGenMW).toBeGreaterThan(0);
+        expect(w.metrics.batteryCapMWh).toBeGreaterThan(0);
+      }
+    }
   });
 });
 

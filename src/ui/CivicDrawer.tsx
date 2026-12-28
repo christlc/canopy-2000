@@ -9,12 +9,10 @@ import {
   Landmark,
   Lock,
   MapPin,
-  Newspaper,
   Save,
   Sparkles,
   Sun,
   ThermometerSun,
-  TrendingUp,
   Trophy,
   Upload,
   Waves,
@@ -29,11 +27,11 @@ import {
   TOOL_CATALOG,
   TRADE_CONTRACTS,
   type FiscalDifficulty,
-  type HistoryPoint,
   type ZoneType,
 } from '../sim/types';
 import { SCENARIO_CATALOG } from '../sim/systems/scenarios';
 import { useGameStore, type DrawerTab } from '../state/gameStore';
+import { DataTab } from './DataTab';
 
 const ZONE_LABELS: Record<Exclude<ZoneType, 'none'>, string> = {
   green_res: 'Green Residential',
@@ -73,7 +71,6 @@ export function CivicDrawer() {
   const importSaveJson = useGameStore((s) => s.importSaveJson);
   const exportSaveJson = useGameStore((s) => s.exportSaveJson);
   const renameCity = useGameStore((s) => s.renameCity);
-  const openChronicle = useGameStore((s) => s.openChronicle);
 
   const [newMapSize, setNewMapSize] = useState<32 | 48>(48);
   const [newAllParcels, setNewAllParcels] = useState<boolean>(false);
@@ -116,7 +113,7 @@ export function CivicDrawer() {
     { id: 'pulse', label: 'Pulse' },
     { id: 'budget', label: 'Budget' },
     { id: 'ordinances', label: 'Ordinances' },
-    { id: 'charts', label: 'Charts' },
+    { id: 'charts', label: 'Data' },
     { id: 'maps', label: 'Maps' },
   ];
 
@@ -683,86 +680,7 @@ export function CivicDrawer() {
           </>
         )}
 
-        {drawerTab === 'charts' && (
-          <>
-            <div id="regional-links-card" className="advisor-card">
-              <div className="advisor-head">
-                <span className="advisor-name" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                  <Globe2 size={13} color="#0d9488" />
-                  Regional Edge Connections
-                </span>
-                <span className="advisor-role mono" style={{ fontWeight: 700, color: '#0d9488' }}>
-                  {m.regionalConnections} active
-                </span>
-              </div>
-              <div className="advisor-text">
-                {m.regionalConnections > 0
-                  ? `Export tax bonus +${Math.min(4, m.regionalConnections) * 6}% on Commercial & Eco-Industry · Regional demand +${Math.min(4, m.regionalConnections) * 5}.`
-                  : 'Connect a street, tramway, bikeway, or ferry pier to a map edge to unlock regional trade & demand bonuses.'}
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 2 }}>
-              <span style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--ink-muted)', display: 'flex', alignItems: 'center', gap: 4 }}>
-                <TrendingUp size={12} /> SC2000 Historical Ledger ({world.history.length}d)
-              </span>
-              <button
-                id="btn-read-chronicle"
-                className="action-btn"
-                style={{ padding: '3px 7px', fontSize: 10.5 }}
-                onClick={openChronicle}
-              >
-                <Newspaper size={11} /> Chronicle
-              </button>
-            </div>
-
-            <MiniChart
-              title="Population & Jobs"
-              history={world.history}
-              series={[
-                { label: 'Pop', color: '#15803d', getValue: (h) => h.population },
-                { label: 'Jobs', color: '#d97706', getValue: (h) => h.jobs },
-              ]}
-            />
-            <MiniChart
-              title="Municipal Treasury (§)"
-              history={world.history}
-              prefix="§"
-              series={[{ label: 'Treasury', color: '#0d9488', getValue: (h) => h.treasury }]}
-            />
-            <MiniChart
-              title="Green Mode % & Resilience"
-              history={world.history}
-              fixedMin={0}
-              fixedMax={100}
-              suffix="%"
-              series={[
-                { label: 'Green Mode', color: '#059669', getValue: (h) => h.greenModePct },
-                { label: 'Resilience', color: '#2563eb', getValue: (h) => h.resilienceScore },
-              ]}
-            />
-            <MiniChart
-              title="Clean Grid % & Battery %"
-              history={world.history}
-              fixedMin={0}
-              fixedMax={100}
-              suffix="%"
-              series={[
-                { label: 'Grid', color: '#0d9488', getValue: (h) => h.cleanEnergyPct ?? 100 },
-                { label: 'Bat', color: '#d97706', getValue: (h) => h.gridChargePct ?? 100 },
-              ]}
-            />
-            <MiniChart
-              title="Avg City Temperature (°C)"
-              history={world.history}
-              fixedMin={16}
-              fixedMax={42}
-              suffix="°C"
-              decimals={1}
-              series={[{ label: 'Avg Temp', color: '#ea580c', getValue: (h) => h.avgTempC }]}
-            />
-          </>
-        )}
+        {drawerTab === 'charts' && <DataTab />}
 
         {drawerTab === 'maps' && (
           <>
@@ -1044,7 +962,7 @@ export function CivicDrawer() {
                       preset.seed,
                       preset.id === 'demo_city' ? 32 : newMapSize,
                       {
-                        allParcelsOpen: preset.id === 'demo_city' ? true : newAllParcels,
+                        allParcelsOpen: preset.id === 'demo_city' || newMapSize <= 32 ? true : newAllParcels,
                         sandboxMode: preset.id === 'demo_city' ? true : newSandbox,
                         difficulty: newDifficulty,
                         terraformMode: preset.id === 'demo_city' ? false : newTerraform,
@@ -1060,187 +978,5 @@ export function CivicDrawer() {
         )}
       </div>
     </aside>
-  );
-}
-
-interface ChartSeries {
-  label: string;
-  color: string;
-  getValue: (h: HistoryPoint) => number;
-}
-
-function MiniChart({
-  title,
-  history,
-  series,
-  fixedMin,
-  fixedMax,
-  prefix = '',
-  suffix = '',
-  decimals = 0,
-}: {
-  title: string;
-  history: HistoryPoint[];
-  series: ChartSeries[];
-  fixedMin?: number;
-  fixedMax?: number;
-  prefix?: string;
-  suffix?: string;
-  decimals?: number;
-}) {
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-  const w = 328;
-  const h = 80;
-  const padLeft = 36;
-  const padRight = 8;
-  const padY = 9;
-
-  const allVals = history.flatMap((pt) => series.map((s) => s.getValue(pt)));
-  const rawMin = fixedMin ?? (allVals.length > 0 ? Math.min(0, ...allVals) : 0);
-  const rawMax = fixedMax ?? (allVals.length > 0 ? Math.max(...allVals) : 100);
-  const span = Math.max(1, rawMax - rawMin);
-
-  const mapX = (i: number) => {
-    if (history.length <= 1) return padLeft + (w - padLeft - padRight) / 2;
-    return padLeft + (i / (history.length - 1)) * (w - padLeft - padRight);
-  };
-  const mapY = (v: number) => {
-    const t = Math.max(0, Math.min(1, (v - rawMin) / span));
-    return h - padY - t * (h - padY * 2);
-  };
-
-  const activeIndex =
-    hoverIdx !== null && hoverIdx >= 0 && hoverIdx < history.length
-      ? hoverIdx
-      : history.length - 1;
-  const activePoint = history[activeIndex];
-  const latest = history[history.length - 1];
-  const fmt = (v: number) => `${prefix}${decimals > 0 ? v.toFixed(decimals) : Math.round(v).toLocaleString()}${suffix}`;
-  const fmtAxis = (v: number) => {
-    if (Math.abs(v) >= 1000) return `${prefix}${(v / 1000).toFixed(1)}k`;
-    return `${prefix}${decimals > 0 ? v.toFixed(0) : Math.round(v)}${suffix}`;
-  };
-
-  const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
-    if (history.length < 2) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const relX = ((e.clientX - rect.left) / rect.width) * w;
-    const norm = Math.max(0, Math.min(1, (relX - padLeft) / (w - padLeft - padRight)));
-    setHoverIdx(Math.round(norm * (history.length - 1)));
-  };
-
-  return (
-    <div className="chart-card">
-      <div className="chart-head">
-        <span style={{ fontWeight: 700, color: 'var(--ink-primary)' }}>
-          {title}
-          {hoverIdx !== null && activePoint ? (
-            <span className="mono" style={{ marginLeft: 5, fontSize: 10, color: 'var(--ink-muted)' }}>
-              ({activePoint.label})
-            </span>
-          ) : null}
-        </span>
-        <div className="chart-legend">
-          {series.map((s) => (
-            <span key={s.label} className="mono" style={{ color: s.color, fontWeight: 700 }}>
-              {s.label} {activePoint ? fmt(s.getValue(activePoint)) : '—'}
-            </span>
-          ))}
-        </div>
-      </div>
-
-      <svg
-        viewBox={`0 0 ${w} ${h}`}
-        width="100%"
-        height={h}
-        role="img"
-        aria-label={title}
-        style={{ display: 'block', cursor: history.length >= 2 ? 'crosshair' : 'default' }}
-        onMouseMove={handleMouseMove}
-        onMouseLeave={() => setHoverIdx(null)}
-      >
-        {[0, 0.5, 1].map((r) => {
-          const yPos = padY + r * (h - padY * 2);
-          return (
-            <line
-              key={r}
-              x1={padLeft}
-              y1={yPos}
-              x2={w - padRight}
-              y2={yPos}
-              stroke="rgba(15, 23, 42, 0.08)"
-              strokeDasharray="3 3"
-            />
-          );
-        })}
-
-        {/* Compact Y-axis max & min bounds */}
-        <text x={padLeft - 4} y={padY + 3} textAnchor="end" fontSize={8.5} fill="#64748b" fontFamily="monospace">
-          {fmtAxis(rawMax)}
-        </text>
-        <text x={padLeft - 4} y={h - padY + 3} textAnchor="end" fontSize={8.5} fill="#64748b" fontFamily="monospace">
-          {fmtAxis(rawMin)}
-        </text>
-
-        {history.length >= 2 ? (
-          series.map((s) => {
-            const pts = history
-              .map((pt, idx) => `${mapX(idx).toFixed(1)},${mapY(s.getValue(pt)).toFixed(1)}`)
-              .join(' ');
-            return (
-              <polyline
-                key={s.label}
-                fill="none"
-                stroke={s.color}
-                strokeWidth={2}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                points={pts}
-              />
-            );
-          })
-        ) : history.length === 1 ? (
-          series.map((s) => (
-            <circle
-              key={s.label}
-              cx={mapX(0)}
-              cy={mapY(s.getValue(history[0]))}
-              r={3.5}
-              fill={s.color}
-            />
-          ))
-        ) : null}
-
-        {/* Interactive hover hairline & point markers */}
-        {hoverIdx !== null && activePoint && history.length >= 2 && (
-          <>
-            <line
-              x1={mapX(activeIndex)}
-              y1={padY}
-              x2={mapX(activeIndex)}
-              y2={h - padY}
-              stroke="rgba(15, 23, 42, 0.28)"
-              strokeWidth={1}
-            />
-            {series.map((s) => (
-              <circle
-                key={s.label}
-                cx={mapX(activeIndex)}
-                cy={mapY(s.getValue(activePoint))}
-                r={3.5}
-                fill={s.color}
-                stroke="#ffffff"
-                strokeWidth={1.2}
-              />
-            ))}
-          </>
-        )}
-      </svg>
-
-      <div className="chart-foot mono" style={{ paddingLeft: padLeft - 2 }}>
-        <span>{history[0]?.label ?? 'Day 1'}</span>
-        <span>{latest?.label ?? '—'}</span>
-      </div>
-    </div>
   );
 }

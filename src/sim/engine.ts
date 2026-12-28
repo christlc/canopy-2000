@@ -15,6 +15,7 @@ function recordHistorySnapshot(world: WorldState): void {
   const { clock, metrics } = world;
   const seasonShort = clock.season.slice(0, 2).toUpperCase();
   const label = `${seasonShort} D${clock.day}`;
+  const wp = metrics.wealthPop ?? { low: 0, mid: 0, high: 0 };
   const point = {
     label,
     population: metrics.population,
@@ -25,6 +26,22 @@ function recordHistorySnapshot(world: WorldState): void {
     resilienceScore: metrics.resilienceScore,
     cleanEnergyPct: metrics.cleanEnergyPct,
     gridChargePct: metrics.gridChargePct,
+    monthlyIncome: metrics.monthlyIncome,
+    monthlyUpkeep: metrics.monthlyUpkeep,
+    netCashflow: metrics.netCashflow,
+    happinessScore: metrics.happinessScore,
+    wealthLowPop: wp.low,
+    wealthMidPop: wp.mid,
+    wealthHighPop: wp.high,
+    affordabilityScore: metrics.affordabilityScore ?? 70,
+    rentPressure: metrics.rentPressure ?? 0,
+    avgReach15Min: Math.round(metrics.avgReach15Min),
+    carPct: metrics.carPct,
+    avgStreetTraffic: Math.round(metrics.avgStreetTraffic ?? 0),
+    powerGenMW: Math.round(metrics.powerGenMW),
+    powerDemandMW: Math.round(metrics.powerDemandMW),
+    spongeCapacityPct: metrics.spongeCapacityPct,
+    floodedTiles: metrics.floodedTiles,
   };
   if (world.history.length > 0 && world.history[world.history.length - 1].label === label) {
     world.history[world.history.length - 1] = point;
@@ -63,7 +80,7 @@ export function refreshDerivedSystems(world: WorldState, terrainDirty: boolean =
  */
 export function stepSimulation(world: WorldState): void {
   const prevYear = world.clock.year;
-  const { newDay, newMonth, newYear } = stepClockAndWeather(world);
+  const { newMonth, newYear } = stepClockAndWeather(world);
   stepMicroclimate(world);
   stepHydrology(world);
   stepEnergy(world, true);
@@ -79,7 +96,7 @@ export function stepSimulation(world: WorldState): void {
   if (newYear) {
     recordAnnualReport(world, prevYear);
   }
-  if (newDay || world.history.length === 0) {
+  if (world.clock.hour === 12 || world.history.length === 0) {
     recordHistorySnapshot(world);
   }
 }

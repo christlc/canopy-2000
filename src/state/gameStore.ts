@@ -332,6 +332,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       terrainVersion: s.terrainVersion + 1,
       cameraResetNonce: s.cameraResetNonce + 1,
       activeTool: 'inspect',
+      activeCategory: 'mobility',
+      activeLens: 'none',
+      xraySpotlight: false,
       speed: 1,
       selectedTile: null,
       followingAgent: null,
@@ -452,12 +455,18 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     }
 
     refreshDerivedSystems(state.world, result.terrainChanged);
+    const covenantToast =
+      state.activeTool === 'affordable_covenant'
+        ? state.affordableBrushMode === 'lock'
+          ? 'Locked 1 lot under Affordable (§) Covenant'
+          : 'Unlocked Affordable (§) Covenant on 1 lot'
+        : null;
     set((s) => ({
       version: s.version + 1,
       terrainVersion: result.terrainChanged ? s.terrainVersion + 1 : s.terrainVersion,
       undoStack,
       redoStack: [],
-      toast: null,
+      toast: covenantToast,
     }));
   },
 
@@ -497,12 +506,18 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     else soundEngine.playZoneStamp();
 
     refreshDerivedSystems(state.world, terrainChanged);
+    const covenantToast =
+      state.activeTool === 'affordable_covenant'
+        ? state.affordableBrushMode === 'lock'
+          ? `Locked ${applied} ${applied === 1 ? 'lot' : 'lots'} under Affordable (§) Covenant`
+          : `Unlocked Affordable (§) Covenant on ${applied} ${applied === 1 ? 'lot' : 'lots'}`
+        : null;
     set((s) => ({
       version: s.version + 1,
       terrainVersion: terrainChanged ? s.terrainVersion + 1 : s.terrainVersion,
       undoStack: [...s.undoStack.slice(-(MAX_HISTORY - 1)), snapshot],
       redoStack: [],
-      toast: null,
+      toast: covenantToast,
     }));
   },
 
@@ -757,6 +772,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       terrainVersion: s.terrainVersion + 1,
       cameraResetNonce: s.cameraResetNonce + 1,
       activeTool: inTf ? 'raise_terrain' : 'inspect',
+      activeCategory: inTf ? 'tools' : 'mobility',
+      activeLens: 'none',
+      xraySpotlight: false,
       speed: inTf ? 0 : 1,
       selectedTile: null,
       followingAgent: null,

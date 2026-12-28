@@ -17,6 +17,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import type { LensType } from '../sim/types';
+import { computeCityDiagnostics } from '../sim/systems/diagnostics';
 import { useGameStore } from '../state/gameStore';
 
 interface LensBarProps {
@@ -39,11 +40,22 @@ const LENSES: Array<{ id: LensType; label: string; icon: React.ReactNode }> = [
 ];
 
 export function LensBar({ onRotate, onZoom, onResetCamera, onFollowVehicle }: LensBarProps) {
+  const world = useGameStore((s) => s.world);
+  useGameStore((s) => s.version);
   const activeLens = useGameStore((s) => s.activeLens);
   const xraySpotlight = useGameStore((s) => s.xraySpotlight);
   const followingAgent = useGameStore((s) => s.followingAgent);
   const setLens = useGameStore((s) => s.setLens);
   const toggleXraySpotlight = useGameStore((s) => s.toggleXraySpotlight);
+
+  const m = world.metrics;
+  const diag = activeLens !== 'none' ? computeCityDiagnostics(world) : null;
+  const wp = m.wealthPop ?? { low: 0, mid: 0, high: 0 };
+  const wpTotal = Math.max(1, wp.low + wp.mid + wp.high);
+  const lowPct = Math.round((wp.low / wpTotal) * 100);
+  const midPct = Math.round((wp.mid / wpTotal) * 100);
+  const highPct = Math.max(0, 100 - lowPct - midPct);
+  const greenModePct = m.population + m.jobs > 0 ? 100 - m.carPct : 0;
 
   return (
     <aside className="lens-bar" aria-label="Data Lenses and Camera">
@@ -80,8 +92,8 @@ export function LensBar({ onRotate, onZoom, onResetCamera, onFollowVehicle }: Le
         )}
       </div>
 
-      {activeLens !== 'none' && (
-        <div className="lens-legend hud-panel">
+      {activeLens !== 'none' && diag && (
+        <div className="lens-legend hud-panel" id="lens-legend-box">
           {activeLens === 'thermal' && (
             <>
               <strong>Microclimate (°C)</strong>
@@ -92,6 +104,9 @@ export function LensBar({ onRotate, onZoom, onResetCamera, onFollowVehicle }: Le
               <div className="legend-labels">
                 <span>18°C Cool</span>
                 <span>38°C+ UHI</span>
+              </div>
+              <div className="legend-live-stats mono" id="lens-live-stats">
+                Avg {m.avgCityTempC.toFixed(1)}°C · Peak {m.maxCityTempC.toFixed(1)}°C
               </div>
             </>
           )}
@@ -106,7 +121,9 @@ export function LensBar({ onRotate, onZoom, onResetCamera, onFollowVehicle }: Le
                 <span>Impervious</span>
                 <span>Sponge</span>
               </div>
-              <span style={{ fontSize: 10 }}>Arrows show downhill drainage paths.</span>
+              <div className="legend-live-stats mono" id="lens-live-stats">
+                Sponge {m.spongeCapacityPct}% · Perm {diag.avgPermeabilityPct}% · {m.floodedTiles} Flood
+              </div>
             </>
           )}
           {activeLens === 'reach' && (
@@ -121,7 +138,9 @@ export function LensBar({ onRotate, onZoom, onResetCamera, onFollowVehicle }: Le
                 <span>10m</span>
                 <span>15m</span>
               </div>
-              <span style={{ fontSize: 10 }}>Hover any tile. Blue arcs show Metro links.</span>
+              <div className="legend-live-stats mono" id="lens-live-stats">
+                Avg Reach {Math.round(m.avgReach15Min)}/100 · {diag.totalTransitRidership.toLocaleString()} riders
+              </div>
             </>
           )}
           {activeLens === 'mobility' && (
@@ -134,6 +153,9 @@ export function LensBar({ onRotate, onZoom, onResetCamera, onFollowVehicle }: Le
               <div className="legend-labels">
                 <span>Jam / Crowded</span>
                 <span>Flowing</span>
+              </div>
+              <div className="legend-live-stats mono" id="lens-live-stats">
+                Green {greenModePct}% · {m.congestedStreets} Jams · {m.crowdedStops} Crowded
               </div>
             </>
           )}
@@ -149,7 +171,9 @@ export function LensBar({ onRotate, onZoom, onResetCamera, onFollowVehicle }: Le
                 <span>Powered</span>
                 <span>Gen</span>
               </div>
-              <span style={{ fontSize: 10 }}>Gold = Generators · Cyan = Storage/Cooling.</span>
+              <div className="legend-live-stats mono" id="lens-live-stats">
+                {Math.round(m.powerGenMW)}/{Math.round(m.powerDemandMW)} MW · Bat {m.gridChargePct}%
+              </div>
             </>
           )}
           {activeLens === 'civic' && (
@@ -163,7 +187,9 @@ export function LensBar({ onRotate, onZoom, onResetCamera, onFollowVehicle }: Le
                 <span>Uncovered</span>
                 <span>All 3</span>
               </div>
-              <span style={{ fontSize: 10 }}>Coverage spreads via Transit &amp; clear streets (shrinks in gridlock).</span>
+              <div className="legend-live-stats mono" id="lens-live-stats">
+                Cln {diag.clinicCoveragePct}% · Sch {diag.schoolCoveragePct}% · Dep {diag.depotCoveragePct}%
+              </div>
             </>
           )}
           {activeLens === 'land_value' && (
@@ -176,6 +202,9 @@ export function LensBar({ onRotate, onZoom, onResetCamera, onFollowVehicle }: Le
               <div className="legend-labels">
                 <span>Low</span>
                 <span>Prime</span>
+              </div>
+              <div className="legend-live-stats mono" id="lens-live-stats">
+                Avg LV {diag.avgLandValue}/100 · Rent Heat {m.rentPressure ?? 0}
               </div>
             </>
           )}
@@ -192,7 +221,9 @@ export function LensBar({ onRotate, onZoom, onResetCamera, onFollowVehicle }: Le
                 <span>§§§</span>
                 <span>Clash</span>
               </div>
-              <span style={{ fontSize: 10 }}>Red = Dilapidated, high gentrification risk, or §§§ neighbor clash.</span>
+              <div className="legend-live-stats mono" id="lens-live-stats">
+                Aff {m.affordabilityScore ?? 70} · §{lowPct}% §§{midPct}% §§§{highPct}%
+              </div>
             </>
           )}
         </div>

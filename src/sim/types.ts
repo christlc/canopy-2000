@@ -233,6 +233,22 @@ export interface HistoryPoint {
   resilienceScore: number;
   cleanEnergyPct?: number;
   gridChargePct?: number;
+  monthlyIncome?: number;
+  monthlyUpkeep?: number;
+  netCashflow?: number;
+  happinessScore?: number;
+  wealthLowPop?: number;
+  wealthMidPop?: number;
+  wealthHighPop?: number;
+  affordabilityScore?: number;
+  rentPressure?: number;
+  avgReach15Min?: number;
+  carPct?: number;
+  avgStreetTraffic?: number;
+  powerGenMW?: number;
+  powerDemandMW?: number;
+  spongeCapacityPct?: number;
+  floodedTiles?: number;
 }
 
 export type CommuteMode = 'walk' | 'bike' | 'tram' | 'metro' | 'ferry' | 'car' | 'freight';
