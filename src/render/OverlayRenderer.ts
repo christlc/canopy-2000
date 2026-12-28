@@ -798,7 +798,7 @@ export class OverlayRenderer {
       let kind: ZotKind | null = null;
       if (t.flooded) {
         kind = 'flood';
-      } else if (!t.powered && (t.tier > 0 || t.infra === 'metro_station' || t.infra === 'tram_stop' || t.infra === 'cooling_clinic')) {
+      } else if (!t.powered && (t.zone !== 'none' || t.infra === 'metro_station' || t.infra === 'tram_stop' || t.infra === 'cooling_clinic')) {
         kind = 'power';
       } else if (t.zone !== 'none' && t.tier === 0 && t.bottleneck.includes('Needs adjacent')) {
         kind = 'road';

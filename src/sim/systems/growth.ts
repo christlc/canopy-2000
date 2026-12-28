@@ -301,7 +301,58 @@ export function refreshLandValue(world: WorldState): {
     );
   }
 
+  // Keep undeveloped zoned lot blockers immediately accurate after placing/clearing streets, zones, or utilities
+  for (let i = 0; i < count; i++) {
+    const t = tiles[i];
+    if (t.zone === 'none' || t.tier > 0) continue;
+    const { x, y } = coordsOf(i, size);
+    const requireFreight = t.zone === 'eco_industry';
+    const hasAccess = hasAdjacentNetwork(world, x, y, requireFreight);
+    const effectivePowered = t.powered || (depotCov[i] === 1 && metrics.brownoutRatio < 0.35);
+    const demand = metrics.demand[t.zone];
+    const blockers: string[] = [];
+    if (t.flooded) {
+      blockers.push('Flooded! Standing water stalled growth — add uphill Sponge Park or Basin');
+    }
+    if (!effectivePowered) {
+      blockers.push('Brownout! Add Solar/Wind or Grid Battery capacity');
+    }
+    if (!hasAccess) {
+      blockers.push(
+        requireFreight
+          ? 'Needs adjacent Complete Street or Tramway for freight'
+          : 'Needs adjacent Bikeway, Plaza, Street, or Transit access'
+      );
+    }
+    if (blockers.length === 0 && demand <= -15) {
+      blockers.push(formatLowDemandBlocker(t.zone, demand));
+    }
+    if (blockers.length === 0) {
+      blockers.push(
+        t.growthProgress > 12
+          ? `Growing organically toward Tier 1 (${Math.round(t.growthProgress)}%)`
+          : 'Zoned — ready for development'
+      );
+    }
+    t.bottleneck = blockers[0];
+    t.bottlenecks = blockers;
+  }
+
   return { clinicCov, schoolCov, depotCov, hallCov, conservatoryCov, civicMult, civicHappyDelta };
+}
+
+function formatLowDemandBlocker(zone: Exclude<ZoneType, 'none'>, demand: number): string {
+  const label =
+    zone === 'eco_industry'
+      ? 'Eco-Industry'
+      : zone === 'commercial_hub'
+        ? 'Commercial'
+        : zone === 'mixed_use'
+          ? 'Mixed-Use'
+          : 'Residential';
+  return zone === 'eco_industry' || zone === 'commercial_hub'
+    ? `Low ${label} demand (${demand}) — zone more Housing/Mixed-Use or lower taxes`
+    : `Low ${label} demand (${demand}) — add workplaces or lower taxes`;
 }
 
 export function stepGrowth(world: WorldState): void {
@@ -816,7 +867,7 @@ export function stepGrowth(world: WorldState): void {
         : 1.0;
 
     if (targetTier > t.tier && demand > -15 && !t.flooded && effectivePowered && (t.distressTicks ?? 0) < 6) {
-      const tierPace = t.tier === 0 ? 0.48 : t.tier === 1 ? 0.25 : t.tier === 2 ? 0.14 : 0.09;
+      const tierPace = t.tier === 0 ? 0.85 : t.tier === 1 ? 0.25 : t.tier === 2 ? 0.14 : 0.09;
       const rate =
         (9 + Math.max(0, demand) * 0.14 + (nearPlaza ? 3 : 0)) * tierPace * lotJitter * jamDrag * rentStabDrag;
       t.growthProgress = Math.min(100, t.growthProgress + rate);
@@ -985,8 +1036,14 @@ export function stepGrowth(world: WorldState): void {
             ? `Thriving Tier ${t.tier} walkable block`
             : `At peak Tier ${t.tier} density`
         );
+      } else if (targetTier > t.tier && demand <= -15) {
+        blockers.push(formatLowDemandBlocker(t.zone, demand));
       } else if (targetTier > t.tier) {
-        blockers.push(`Growing organically toward Tier ${targetTier}`);
+        blockers.push(
+          t.growthProgress > 0
+            ? `Growing organically toward Tier ${targetTier} (${Math.round(t.growthProgress)}%)`
+            : `Growing organically toward Tier ${targetTier}`
+        );
       } else {
         blockers.push(`Stable Tier ${t.tier} neighborhood block`);
       }

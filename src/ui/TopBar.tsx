@@ -69,6 +69,9 @@ export function TopBar() {
           <span className="city-name-title">{world.cityName}</span>
           <span className="city-name-sub">
             {SEASON_LABELS[clock.season]} D{clock.day} '{String(clock.year).slice(2)} · {hourStr}
+            {speed === 0 && !world.terraformMode && (
+              <strong style={{ color: '#d97706', marginLeft: 4 }}>· PAUSED</strong>
+            )}
           </span>
         </button>
       </div>

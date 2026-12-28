@@ -179,8 +179,10 @@ function loadInitialWorld(): WorldState {
   return createWorldFromPreset('demo_city', 2042);
 }
 
+const initialWorld = loadInitialWorld();
+
 export const useGameStore = create<GameStoreState>((set, get) => ({
-  world: loadInitialWorld(),
+  world: initialWorld,
   version: 1,
   terrainVersion: 1,
   activeTool: 'inspect',
@@ -189,7 +191,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   affordableBrushMode: 'lock',
   activeLens: 'none',
   xraySpotlight: false,
-  speed: 1,
+  speed: initialWorld.terraformMode ? 0 : 1,
   soundMuted: false,
   autoPauseAlerts: false,
   followingAgent: null,
@@ -424,6 +426,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return;
     }
 
+    const wasTerraform = Boolean(state.world.terraformMode);
     const undoStack = isDrag
       ? state.undoStack
       : [...state.undoStack.slice(-(MAX_HISTORY - 1)), cloneWorld(state.world)];
@@ -440,6 +443,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       }
       return;
     }
+
+    const exitedTerraform = wasTerraform && !state.world.terraformMode;
 
     if (
       state.activeTool === 'tram_stop' ||
@@ -461,12 +466,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           ? 'Locked 1 lot under Affordable (§) Covenant'
           : 'Unlocked Affordable (§) Covenant on 1 lot'
         : null;
+    const foundedToast = exitedTerraform ? `Founded ${state.world.cityName}! Day 1 clock started.` : null;
     set((s) => ({
       version: s.version + 1,
       terrainVersion: result.terrainChanged ? s.terrainVersion + 1 : s.terrainVersion,
+      speed: exitedTerraform && s.speed === 0 ? 1 : s.speed,
       undoStack,
       redoStack: [],
-      toast: covenantToast,
+      toast: covenantToast ?? foundedToast,
     }));
   },
 
@@ -474,6 +481,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const state = get();
     if (state.activeTool === 'inspect') return;
 
+    const wasTerraform = Boolean(state.world.terraformMode);
     const snapshot = cloneWorld(state.world);
     let applied = 0;
     let terrainChanged = false;
@@ -502,6 +510,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return;
     }
 
+    const exitedTerraform = wasTerraform && !state.world.terraformMode;
+
     if (state.activeTool === 'bulldoze') soundEngine.playBulldoze();
     else soundEngine.playZoneStamp();
 
@@ -512,12 +522,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           ? `Locked ${applied} ${applied === 1 ? 'lot' : 'lots'} under Affordable (§) Covenant`
           : `Unlocked Affordable (§) Covenant on ${applied} ${applied === 1 ? 'lot' : 'lots'}`
         : null;
+    const foundedToast = exitedTerraform ? `Founded ${state.world.cityName}! Day 1 clock started.` : null;
     set((s) => ({
       version: s.version + 1,
       terrainVersion: terrainChanged ? s.terrainVersion + 1 : s.terrainVersion,
+      speed: exitedTerraform && s.speed === 0 ? 1 : s.speed,
       undoStack: [...s.undoStack.slice(-(MAX_HISTORY - 1)), snapshot],
       redoStack: [],
-      toast: covenantToast,
+      toast: covenantToast ?? foundedToast,
     }));
   },
 
@@ -525,6 +537,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const state = get();
     if (state.activeTool === 'inspect' || path.length === 0) return;
 
+    const wasTerraform = Boolean(state.world.terraformMode);
     const snapshot = cloneWorld(state.world);
     let applied = 0;
     let terrainChanged = false;
@@ -550,14 +563,17 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return;
     }
 
+    const exitedTerraform = wasTerraform && !state.world.terraformMode;
+
     soundEngine.playPlace();
     refreshDerivedSystems(state.world, terrainChanged);
     set((s) => ({
       version: s.version + 1,
       terrainVersion: terrainChanged ? s.terrainVersion + 1 : s.terrainVersion,
+      speed: exitedTerraform && s.speed === 0 ? 1 : s.speed,
       undoStack: [...s.undoStack.slice(-(MAX_HISTORY - 1)), snapshot],
       redoStack: [],
-      toast: null,
+      toast: exitedTerraform ? `Founded ${state.world.cityName}! Day 1 clock started.` : null,
     }));
   },
 
@@ -823,7 +839,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         version: s.version + 1,
         terrainVersion: s.terrainVersion + 1,
         cameraResetNonce: s.cameraResetNonce + 1,
-        activeTool: 'inspect',
+        activeTool: w.terraformMode ? 'raise_terrain' : 'inspect',
+        speed: w.terraformMode ? 0 : 1,
         selectedTile: null,
         followingAgent: null,
         pendingParcelBuy: null,
@@ -852,7 +869,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         version: s.version + 1,
         terrainVersion: s.terrainVersion + 1,
         cameraResetNonce: s.cameraResetNonce + 1,
-        activeTool: 'inspect',
+        activeTool: w.terraformMode ? 'raise_terrain' : 'inspect',
+        speed: w.terraformMode ? 0 : 1,
         selectedTile: null,
         followingAgent: null,
         pendingParcelBuy: null,

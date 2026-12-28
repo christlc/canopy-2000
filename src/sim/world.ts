@@ -523,6 +523,21 @@ export function validateToolPlacement(
     }
   }
 
+  // Protect existing civic/utility/energy infrastructure when dragging roads/networks (allow Bus/Tram stops)
+  if (
+    isNetworkTool(tool) &&
+    !free &&
+    tile.infra !== 'none' &&
+    tile.infra !== 'bus_stop' &&
+    tile.infra !== 'tram_stop'
+  ) {
+    return {
+      valid: false,
+      cost: 0,
+      reason: `Tile already has ${TOOL_CATALOG[tile.infra].name} — use Clear/bulldoze first`,
+    };
+  }
+
   // Prevent accidentally bulldozing an existing utility/civic/landmark when placing another structure (allow Bus -> Tram stop upgrades)
   if (
     isInfraTool(tool) &&

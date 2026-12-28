@@ -528,7 +528,7 @@ export class AgentAndWeatherSystem {
   }
 
   public animate(world: WorldState, deltaSec: number, paused: boolean): void {
-    const dt = paused ? deltaSec * 0.15 : deltaSec;
+    const dt = paused ? 0 : deltaSec;
     const { size, clock } = world;
     const halfBound = size * 0.62;
 

@@ -26,6 +26,7 @@ import { stepAdvisorsAndFeed } from '../systems/advisors';
 import { DILEMMA_CATALOG, resolveDilemma } from '../systems/dilemmas';
 import { computeCityDiagnostics } from '../systems/diagnostics';
 import { createScenarioWorld, stepScenario } from '../systems/scenarios';
+import { useGameStore } from '../../state/gameStore';
 
 describe('Microclimate & Urban Heat Island', () => {
   it('warms asphalt/commercial clusters and cools tiles adjacent to sponge parks', () => {
@@ -2145,6 +2146,74 @@ describe('Pass B Deep Loop: Parcels, Milestones, Landmarks, Trade, Dilemmas, Sce
     expect(bridgeWorld.metrics.budgetLedger!.roadsUpkeep).toBe(53);
     expect(landWorld.metrics.budgetLedger!.transitUpkeep).toBe(50);
     expect(bridgeWorld.metrics.budgetLedger!.transitUpkeep).toBe(88);
+  });
+
+  it('auto-unpauses the simulation when building exits Pre-Founding Terraform Mode, protects utility infra from road overwrites, and reports immediate/low-demand blockers', () => {
+    // 1. Auto-unpause when placing a road exits terraformMode without clicking Found City
+    const store = useGameStore.getState();
+    store.loadPreset('coastal_bay', 777, 32, { terraformMode: true });
+    expect(useGameStore.getState().world.terraformMode).toBe(true);
+    expect(useGameStore.getState().speed).toBe(0);
+
+    // Find a clear land tile inside the owned map
+    const w0 = useGameStore.getState().world;
+    let rx = -1;
+    let ry = -1;
+    for (let y = 10; y < 22 && rx < 0; y++) {
+      for (let x = 10; x < 22 && rx < 0; x++) {
+        const idx = idxOf(x, y, w0.size);
+        if (w0.elevation[idx] > 0 && w0.tiles[idx].infra === 'none') {
+          rx = x;
+          ry = y;
+        }
+      }
+    }
+    expect(rx).toBeGreaterThanOrEqual(0);
+
+    useGameStore.getState().setTool('complete_street');
+    useGameStore.getState().handleTilePathAction([{ x: rx, y: ry }]);
+    expect(useGameStore.getState().world.terraformMode).toBe(false);
+    expect(useGameStore.getState().speed).toBe(1);
+
+    // 2. Road placement protects existing utility infrastructure (Wind Turbine / Battery Bank)
+    const fresh = createEmptyWorld('coastal_bay', 812, 16);
+    fresh.elevation.fill(2);
+    fresh.metrics.treasury = 5000;
+    applyToolToTile(fresh, 6, 6, 'wind_turbine');
+    applyToolToTile(fresh, 7, 6, 'bus_stop');
+    const overwriteWind = validateToolPlacement(fresh, 6, 6, 'complete_street');
+    expect(overwriteWind.valid).toBe(false);
+    expect(overwriteWind.reason).toContain('Wind Turbine');
+    // Crossing a Bus Stop with a Bikeway remains valid
+    const crossBus = validateToolPlacement(fresh, 7, 6, 'bike_greenway');
+    expect(crossBus.valid).toBe(true);
+
+    // 3. Immediate undeveloped lot blockers & low-demand reporting
+    applyToolToTile(fresh, 3, 10, 'bike_greenway');
+    applyToolToTile(fresh, 4, 10, 'bike_greenway');
+    applyToolToTile(fresh, 3, 9, 'eco_industry');
+    refreshDerivedSystems(fresh, false);
+    expect(fresh.tiles[idxOf(3, 9, 16)].bottleneck).toContain('Needs adjacent Complete Street or Tramway for freight');
+
+    // Connect street + mixed_use + eco_industry and verify responsive Tier 1 development within 8 ticks
+    applyToolToTile(fresh, 8, 10, 'complete_street');
+    applyToolToTile(fresh, 9, 10, 'complete_street');
+    applyToolToTile(fresh, 10, 10, 'complete_street');
+    applyToolToTile(fresh, 8, 9, 'mixed_use');
+    applyToolToTile(fresh, 9, 9, 'eco_industry');
+    for (let k = 0; k < 8; k++) {
+      stepSimulation(fresh);
+    }
+    expect(fresh.tiles[idxOf(8, 9, 16)].tier).toBeGreaterThanOrEqual(1);
+    expect(fresh.tiles[idxOf(9, 9, 16)].tier).toBeGreaterThanOrEqual(1);
+
+    // Verify low demand reports an explicit blocker instead of "Growing organically"
+    applyToolToTile(fresh, 10, 9, 'eco_industry');
+    fresh.metrics.taxRates.eco_industry = 15; // forces strong negative demand (<= -15)
+    stepSimulation(fresh);
+    expect(fresh.metrics.demand.eco_industry).toBeLessThanOrEqual(-15);
+    expect(fresh.tiles[idxOf(10, 9, 16)].tier).toBe(0);
+    expect(fresh.tiles[idxOf(10, 9, 16)].bottleneck).toContain('Low Eco-Industry demand');
   });
 });
 

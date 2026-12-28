@@ -91,8 +91,20 @@ export function TileInspector() {
 
   const tileWealth = tile.zone !== 'none' && tile.tier > 0 ? (tile.wealth ?? (tile.tier >= 3 ? 2 : 1)) : null;
 
-  const blockers = tile.bottlenecks && tile.bottlenecks.length > 0 ? tile.bottlenecks : [tile.bottleneck];
+  const baseBlockers = tile.bottlenecks && tile.bottlenecks.length > 0 ? tile.bottlenecks : [tile.bottleneck];
+  const isPausedUndeveloped =
+    state.speed === 0 &&
+    !state.world.terraformMode &&
+    tile.zone !== 'none' &&
+    tile.tier === 0 &&
+    !tile.flooded &&
+    tile.powered &&
+    !baseBlockers.some((b) => b.includes('Needs') || b.includes('Low ') || b.includes('Brownout') || b.includes('Flood'));
+  const blockers = isPausedUndeveloped
+    ? ['Simulation is paused — press Space or Play ▶ to start development']
+    : baseBlockers;
   const isWarn =
+    isPausedUndeveloped ||
     tile.flooded ||
     !tile.powered ||
     Boolean(tile.dilapidated) ||
@@ -102,6 +114,7 @@ export function TileInspector() {
     blockers.some(
       (b) =>
         b.includes('Needs') ||
+        b.includes('Low ') ||
         b.includes('Too hot') ||
         b.includes('Flood') ||
         b.includes('Brownout') ||
