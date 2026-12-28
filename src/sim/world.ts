@@ -350,6 +350,34 @@ function hasAdjacentElevation(
   return false;
 }
 
+export const BRIDGE_COST_MULT: Record<Exclude<NetworkType, 'none'>, number> = {
+  pedestrian_plaza: 2.0,
+  bike_greenway: 2.2,
+  complete_street: 3.0,
+  tram_avenue: 3.2,
+};
+
+export const BRIDGE_UPKEEP_MULT = 1.75;
+
+/**
+ * Computes the tile-specific construction cost for a tool, including water bridge multipliers.
+ */
+export function getToolTileCost(
+  world: WorldState,
+  x: number,
+  y: number,
+  tool: Exclude<ToolId, 'none'>
+): number {
+  const base = TOOL_CATALOG[tool].cost;
+  if (!isNetworkTool(tool) || !inBounds(x, y, world.size)) {
+    return base;
+  }
+  if (world.elevation[idxOf(x, y, world.size)] === 0) {
+    return Math.round(base * BRIDGE_COST_MULT[tool]);
+  }
+  return base;
+}
+
 /**
  * Pure side-effect-free placement validator used both by the 3D red/green cursor ghost
  * and by applyToolToTile so players always know WHY a tile can or cannot be built on.
@@ -383,8 +411,7 @@ export function validateToolPlacement(
   const idx = idxOf(x, y, world.size);
   const tile = world.tiles[idx];
   const elev = world.elevation[idx];
-  const spec = TOOL_CATALOG[tool];
-  const cost = free || freeTerraform ? 0 : spec.cost;
+  const cost = free || freeTerraform ? 0 : getToolTileCost(world, x, y, tool);
 
   if (!free && !freeTerraform) {
     const lockReason = getToolLockReason(world, tool);

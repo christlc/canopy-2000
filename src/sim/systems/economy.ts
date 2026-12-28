@@ -5,7 +5,7 @@ import {
   TRADE_CONTRACTS,
   type WorldState,
 } from '../types';
-import { CARDINAL_DIRS, idxOf, inBounds } from '../world';
+import { BRIDGE_UPKEEP_MULT, CARDINAL_DIRS, idxOf, inBounds } from '../world';
 import { getTileWealth } from './mobility';
 
 export function stepEconomy(world: WorldState, applyTreasuryDelta: boolean): void {
@@ -209,7 +209,8 @@ export function stepEconomy(world: WorldState, applyTreasuryDelta: boolean): voi
       }
     }
     if (t.network !== 'none') {
-      const cost = TOOL_CATALOG[t.network].upkeep * profile.upkeepMult;
+      const bridgeMult = world.elevation[i] === 0 ? BRIDGE_UPKEEP_MULT : 1.0;
+      const cost = TOOL_CATALOG[t.network].upkeep * profile.upkeepMult * bridgeMult;
       if (t.network === 'tram_avenue') {
         transitUpkeep += cost * transitFundingMult;
       } else if (t.network === 'complete_street') {

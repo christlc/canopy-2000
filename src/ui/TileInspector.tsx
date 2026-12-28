@@ -81,6 +81,9 @@ export function TileInspector() {
     } else if (tile.network === 'tram_avenue' && tile.sharedBike) {
       title = 'Tramway + Bike Crossing';
     }
+    if (elevation === 0) {
+      title += ' (Bridge)';
+    }
   } else if (tile.zone !== 'none') {
     const maxTier = Math.min(ZONE_MAX_TIER[tile.zone], tile.heightCap);
     title = `${TOOL_CATALOG[tile.zone].name} (Tier ${tile.tier}/${maxTier})`;

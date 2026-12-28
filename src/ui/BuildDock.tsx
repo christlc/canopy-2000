@@ -34,7 +34,15 @@ import {
   Wrench,
 } from 'lucide-react';
 import { TOOL_CATALOG, type ToolCategory, type ToolId } from '../sim/types';
-import { getToolLockReason, validateToolPlacement } from '../sim/world';
+import {
+  BRIDGE_UPKEEP_MULT,
+  getToolLockReason,
+  getToolTileCost,
+  idxOf,
+  inBounds,
+  isNetworkTool,
+  validateToolPlacement,
+} from '../sim/world';
 import { useGameStore } from '../state/gameStore';
 
 const CATEGORIES: Array<{ id: ToolCategory; label: string }> = [
@@ -154,7 +162,7 @@ export function BuildDock() {
         const check = validateToolPlacement(world, x, y, activeTool, { free: true });
         if (check.valid) {
           validCount++;
-          totalCost += spec.cost;
+          totalCost += getToolTileCost(world, x, y, activeTool);
         } else {
           skippedCount++;
           if (!skipReason && check.reason) skipReason = check.reason;
@@ -171,7 +179,7 @@ export function BuildDock() {
       const check = validateToolPlacement(world, pt.x, pt.y, activeTool, { free: true });
       if (check.valid) {
         validCount++;
-        totalCost += spec.cost;
+        totalCost += getToolTileCost(world, pt.x, pt.y, activeTool);
       } else {
         skippedCount++;
         if (!skipReason && check.reason) skipReason = check.reason;
@@ -187,6 +195,21 @@ export function BuildDock() {
       invalidHint = check.reason;
     }
   }
+
+  const hoveringBridge =
+    !dragRect &&
+    !dragPath &&
+    !invalidHint &&
+    hoveredTile !== null &&
+    isNetworkTool(activeTool) &&
+    inBounds(hoveredTile.x, hoveredTile.y, world.size) &&
+    world.elevation[idxOf(hoveredTile.x, hoveredTile.y, world.size)] === 0;
+  const hoveredBridgeCost = hoveringBridge && hoveredTile
+    ? getToolTileCost(world, hoveredTile.x, hoveredTile.y, activeTool)
+    : spec.cost;
+  const displayedUpkeep = hoveringBridge
+    ? Number((spec.upkeep * BRIDGE_UPKEEP_MULT).toFixed(2))
+    : spec.upkeep;
 
   const hideInspectHint = activeTool === 'inspect' && selectedTile !== null && !dragReadout && !invalidHint;
 
@@ -206,14 +229,18 @@ export function BuildDock() {
             <span id="invalid-placement-hint" className="invalid-hint-pill">
               {activeLockReason ? `Locked: ${activeLockReason}` : `Cannot place: ${invalidHint}`}
             </span>
+          ) : hoveringBridge ? (
+            <span className="mono" style={{ color: '#0369a1', fontWeight: 700 }}>
+              Water Bridge · §{hoveredBridgeCost} (vs §{spec.cost} land) · {BRIDGE_UPKEEP_MULT}× bridge upkeep
+            </span>
           ) : (
             <span>{spec.description}</span>
           )}
           {(spec.upkeep > 0 || spec.heatDelta !== 0 || spec.permeability > 0) && !dragReadout && !invalidHint && (
             <span className="tool-info-stats">
-              {spec.upkeep > 0 && (
+              {displayedUpkeep > 0 && (
                 <span style={{ color: '#b45309', fontWeight: 700 }}>
-                  -§{spec.upkeep}/mo
+                  -§{displayedUpkeep}/mo
                 </span>
               )}
               {spec.heatDelta !== 0 && (

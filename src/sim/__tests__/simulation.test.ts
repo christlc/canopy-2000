@@ -5,6 +5,7 @@ import {
   createEmptyWorld,
   deserializeWorld,
   getToolLockReason,
+  getToolTileCost,
   idxOf,
   isTileInOwnedParcel,
   serializeWorld,
@@ -1212,11 +1213,13 @@ describe('Pass B Deep Loop: Parcels, Milestones, Landmarks, Trade, Dilemmas, Sce
     }
     applyToolToTile(market, 4, 6, 'tram_stop', { free: true });
     applyToolToTile(market, 8, 6, 'tram_stop', { free: true });
+    applyToolToTile(market, 3, 5, 'eco_industry', { free: true });
     applyToolToTile(market, 4, 5, 'green_res', { free: true });
     applyToolToTile(market, 5, 5, 'green_res', { free: true });
     applyToolToTile(market, 6, 5, 'mixed_use', { free: true });
     applyToolToTile(market, 7, 5, 'commercial_hub', { free: true });
     applyToolToTile(market, 6, 7, 'sponge_park', { free: true });
+    market.tiles[idxOf(3, 5, 18)].tier = 1;
     market.tiles[idxOf(4, 5, 18)].tier = 2;
     market.tiles[idxOf(5, 5, 18)].tier = 2;
     market.tiles[idxOf(6, 5, 18)].tier = 2;
@@ -2004,6 +2007,144 @@ describe('Pass B Deep Loop: Parcels, Milestones, Landmarks, Trade, Dilemmas, Sce
         expect(w.metrics.batteryCapMWh).toBeGreaterThan(0);
       }
     }
+  });
+
+  it('requires goodsAccess >= 20 for Tier 2-4 commercial_hub upgrades and unblocks via Street, Cargo Tramway, or Plaza-off-freight', () => {
+    const w = createEmptyWorld('river_delta', 808, 18);
+    w.elevation.fill(2);
+    applyToolToTile(w, 1, 1, 'wind_turbine', { free: true });
+    applyToolToTile(w, 2, 1, 'battery_bank', { free: true });
+    w.metrics.batteryStoredMWh = 200;
+
+    // Pure-bikeway commercial core with abundant shoppers, Metro, Eco-School, and parks — zero freight access!
+    for (let x = 4; x <= 11; x++) {
+      applyToolToTile(w, x, 8, 'bike_greenway', { free: true });
+    }
+    applyToolToTile(w, 7, 9, 'metro_station', { free: true });
+    applyToolToTile(w, 8, 9, 'civic_school', { free: true });
+    applyToolToTile(w, 9, 9, 'sponge_park', { free: true });
+    applyToolToTile(w, 6, 9, 'sponge_park', { free: true });
+    for (let x = 4; x <= 6; x++) {
+      applyToolToTile(w, x, 7, 'green_res', { free: true });
+      w.tiles[idxOf(x, 7, 18)].tier = 3;
+      w.tiles[idxOf(x, 7, 18)].population = 64;
+    }
+    for (let x = 9; x <= 11; x++) {
+      applyToolToTile(w, x, 7, 'green_res', { free: true });
+      w.tiles[idxOf(x, 7, 18)].tier = 3;
+      w.tiles[idxOf(x, 7, 18)].population = 64;
+    }
+
+    const commIdx = idxOf(8, 7, 18);
+    applyToolToTile(w, 8, 7, 'commercial_hub', { free: true });
+    w.tiles[commIdx].tier = 1;
+    w.tiles[commIdx].growthProgress = 99;
+    refreshDerivedSystems(w, true);
+    stepGrowth(w);
+
+    // Tier 2 blocked by missing goods delivery despite strong shoppers & transit
+    expect(w.goodsAccess[commIdx]).toBe(0);
+    expect(w.customerAccess[commIdx]).toBeGreaterThanOrEqual(36);
+    expect(w.tiles[commIdx].tier).toBe(1);
+    expect(w.tiles[commIdx].bottlenecks?.some((b) => b.includes('Needs goods delivery'))).toBe(true);
+
+    // Tier 3 and Tier 4 are also blocked when goodsAccess < 20
+    w.tiles[commIdx].tier = 2;
+    w.tiles[commIdx].growthProgress = 99;
+    stepGrowth(w);
+    expect(w.tiles[commIdx].tier).toBe(2);
+    expect(w.tiles[commIdx].bottlenecks?.some((b) => b.includes('Needs goods delivery') && b.includes('Tier 3'))).toBe(true);
+
+    w.tiles[commIdx].tier = 3;
+    w.tiles[commIdx].growthProgress = 99;
+    stepGrowth(w);
+    expect(w.tiles[commIdx].tier).toBe(3);
+    expect(w.tiles[commIdx].bottlenecks?.some((b) => b.includes('Needs goods delivery') && b.includes('Tier 4'))).toBe(true);
+
+    // Connect a Pedestrian Plaza at (8,8) off a Complete Street freight corridor linked to Eco-Industry -> unblocks!
+    applyToolToTile(w, 8, 8, 'pedestrian_plaza', { free: true });
+    for (let x = 9; x <= 14; x++) {
+      applyToolToTile(w, x, 8, 'complete_street', { free: true });
+    }
+    applyToolToTile(w, 13, 7, 'eco_industry', { free: true });
+    w.tiles[idxOf(13, 7, 18)].tier = 1;
+
+    w.tiles[commIdx].tier = 1;
+    w.tiles[commIdx].growthProgress = 99;
+    refreshDerivedSystems(w, false);
+    stepGrowth(w);
+    expect(w.goodsAccess[commIdx]).toBeGreaterThanOrEqual(20);
+    expect(w.tiles[commIdx].tier).toBe(2);
+
+    // Also unblocks Tier 3 -> Tier 4 when Plaza-off-freight delivers goods
+    applyToolToTile(w, 5, 9, 'mixed_use', { free: true });
+    w.tiles[idxOf(5, 9, 18)].tier = 3;
+    w.tiles[idxOf(5, 9, 18)].population = 68;
+    w.tiles[idxOf(5, 9, 18)].jobs = 44;
+    applyToolToTile(w, 10, 9, 'mixed_use', { free: true });
+    w.tiles[idxOf(10, 9, 18)].tier = 3;
+    w.tiles[idxOf(10, 9, 18)].population = 68;
+    w.tiles[idxOf(10, 9, 18)].jobs = 44;
+
+    w.tiles[commIdx].tier = 3;
+    w.tiles[commIdx].growthProgress = 99;
+    refreshDerivedSystems(w, false);
+    stepGrowth(w);
+    stepGrowth(w);
+    expect(w.tiles[commIdx].tier).toBe(4);
+  });
+
+  it('applies water-bridge build cost multipliers (2.0x-3.2x) and 1.75x bridge upkeep vs land roads', () => {
+    const w = createEmptyWorld('river_delta', 809, 16);
+    w.elevation.fill(2);
+    w.milestoneTier = 3; // unlock tram_avenue
+    w.metrics.treasury = 5000;
+
+    // Carve a water row at y=8
+    for (let x = 2; x <= 12; x++) {
+      w.elevation[idxOf(x, 8, 16)] = 0;
+    }
+
+    // Check exact land vs bridge costs via getToolTileCost & validateToolPlacement
+    expect(getToolTileCost(w, 4, 5, 'pedestrian_plaza')).toBe(25);
+    expect(getToolTileCost(w, 4, 8, 'pedestrian_plaza')).toBe(50); // 2.0x
+    expect(getToolTileCost(w, 5, 5, 'bike_greenway')).toBe(20);
+    expect(getToolTileCost(w, 5, 8, 'bike_greenway')).toBe(44); // 2.2x
+    expect(getToolTileCost(w, 6, 5, 'complete_street')).toBe(30);
+    expect(getToolTileCost(w, 6, 8, 'complete_street')).toBe(90); // 3.0x
+    expect(getToolTileCost(w, 7, 5, 'tram_avenue')).toBe(55);
+    expect(getToolTileCost(w, 7, 8, 'tram_avenue')).toBe(176); // 3.2x
+
+    const startTreasury = w.metrics.treasury;
+    const bridgeStreetRes = applyToolToTile(w, 6, 8, 'complete_street');
+    const bridgeTramRes = applyToolToTile(w, 7, 8, 'tram_avenue');
+    expect(bridgeStreetRes.cost).toBe(90);
+    expect(bridgeTramRes.cost).toBe(176);
+    expect(w.metrics.treasury).toBe(startTreasury - 90 - 176);
+
+    // Compare monthly upkeep: 10 land tiles vs 10 bridge tiles (Standard difficulty, 100% transit funding)
+    const landWorld = createEmptyWorld('river_delta', 810, 16);
+    landWorld.elevation.fill(2);
+    landWorld.milestoneTier = 3;
+    const bridgeWorld = createEmptyWorld('river_delta', 811, 16);
+    bridgeWorld.elevation.fill(2);
+    bridgeWorld.milestoneTier = 3;
+    for (let x = 2; x <= 11; x++) {
+      bridgeWorld.elevation[idxOf(x, 8, 16)] = 0;
+      applyToolToTile(landWorld, x, 8, 'complete_street', { free: true });
+      applyToolToTile(bridgeWorld, x, 8, 'complete_street', { free: true });
+      applyToolToTile(landWorld, x, 6, 'tram_avenue', { free: true });
+      bridgeWorld.elevation[idxOf(x, 6, 16)] = 0;
+      applyToolToTile(bridgeWorld, x, 6, 'tram_avenue', { free: true });
+    }
+    stepEconomy(landWorld, false);
+    stepEconomy(bridgeWorld, false);
+
+    // 10 streets: §30 land -> §53 bridge (1.75x = 52.5 rounded to 53); 10 trams: §50 land -> §88 bridge (87.5 rounded to 88)
+    expect(landWorld.metrics.budgetLedger!.roadsUpkeep).toBe(30);
+    expect(bridgeWorld.metrics.budgetLedger!.roadsUpkeep).toBe(53);
+    expect(landWorld.metrics.budgetLedger!.transitUpkeep).toBe(50);
+    expect(bridgeWorld.metrics.budgetLedger!.transitUpkeep).toBe(88);
   });
 });
 

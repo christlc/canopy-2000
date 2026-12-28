@@ -318,6 +318,7 @@ export function stepGrowth(world: WorldState): void {
     serviceAccess,
     freightAccess,
     workerAccess,
+    goodsAccess,
     landValue,
     gentrificationRisk,
     neighborWealthFriction,
@@ -639,6 +640,7 @@ export function stepGrowth(world: WorldState): void {
     const servAcc = serviceAccess[i];
     const freightAcc = freightAccess[i];
     const workerAcc = workerAccess[i];
+    const goodsAcc = goodsAccess[i];
     const comfort = thermalComfort[i];
     const lv = landValue[i];
     const friction = neighborWealthFriction[i] ?? 0;
@@ -649,12 +651,12 @@ export function stepGrowth(world: WorldState): void {
       const tr = transitScore[i];
 
       // Spatial Supply & Demand gates:
-      // - Commercial only upgrades where shoppers can reach it easily (customerAccess)
+      // - Commercial only upgrades where shoppers AND goods deliveries (via Street, Cargo Tram, or Plaza-off-freight) reach it!
       // - Residential only upgrades where residents have reachable jobs & services (jobAccess + serviceAccess)
       // - Eco-Industry only upgrades when freight corridors are clear AND workers can reach shifts!
       const supplyTier2Ok =
         t.zone === 'commercial_hub'
-          ? cust >= 36
+          ? cust >= 36 && goodsAcc >= 20
           : t.zone === 'green_res'
             ? jobsAcc >= 30 && servAcc >= 24
             : t.zone === 'eco_industry'
@@ -662,7 +664,7 @@ export function stepGrowth(world: WorldState): void {
               : true;
       const supplyTier3Ok =
         t.zone === 'commercial_hub'
-          ? cust >= 54
+          ? cust >= 54 && goodsAcc >= 20
           : t.zone === 'green_res'
             ? jobsAcc >= 48 && servAcc >= 42
             : t.zone === 'mixed_use'
@@ -672,7 +674,7 @@ export function stepGrowth(world: WorldState): void {
                 : true;
       const supplyTier4Ok =
         t.zone === 'commercial_hub'
-          ? cust >= 68
+          ? cust >= 68 && goodsAcc >= 20
           : t.zone === 'mixed_use'
             ? cust >= 60
             : true;
@@ -717,6 +719,9 @@ export function stepGrowth(world: WorldState): void {
           if (t.zone === 'commercial_hub' && cust < 36) {
             blockers.push(`Low shopper access (${Math.floor(cust)}/36) — connect Commercial to housing via Transit, Plaza, or clear streets`);
           }
+          if (t.zone === 'commercial_hub' && goodsAcc < 20) {
+            blockers.push(`Needs goods delivery (${Math.floor(goodsAcc)}/20) — connect via Street, Cargo Tramway, or Plaza to Eco-Industry or map border`);
+          }
           if (t.zone === 'green_res' && jobsAcc < 30) {
             blockers.push(`Residents need faster Job access (${Math.floor(jobsAcc)}/30) — link to workplaces via Bikeway/Transit`);
           }
@@ -738,6 +743,9 @@ export function stepGrowth(world: WorldState): void {
         } else if (nextTier === 3) {
           if (t.zone === 'commercial_hub' && cust < 54) {
             blockers.push(`Needs stronger customer footfall (${Math.floor(cust)}/54) via Transit/Plaza for Tier 3`);
+          }
+          if (t.zone === 'commercial_hub' && goodsAcc < 20) {
+            blockers.push(`Needs goods delivery (${Math.floor(goodsAcc)}/20) — link Commercial via Street, Cargo Tramway, or Plaza to freight for Tier 3`);
           }
           if (t.zone === 'green_res' && jobsAcc < 48) {
             blockers.push(`Needs stronger Job access (${Math.floor(jobsAcc)}/48) for Tier 3`);
@@ -772,6 +780,9 @@ export function stepGrowth(world: WorldState): void {
           }
           if (t.zone === 'commercial_hub' && cust < 68) {
             blockers.push(`Needs peak customer footfall (${Math.floor(cust)}/68) via Rapid Transit for Tier 4`);
+          }
+          if (t.zone === 'commercial_hub' && goodsAcc < 20) {
+            blockers.push(`Needs goods delivery (${Math.floor(goodsAcc)}/20) — link Commercial via Street, Cargo Tramway, or Plaza to freight for Tier 4`);
           }
           if (t.zone === 'mixed_use' && cust < 60) {
             blockers.push(`Needs strong customer access (${Math.floor(cust)}/60) for Tier 4`);
