@@ -40,6 +40,7 @@ function makeNeighborLabelTexture(text: string): THREE.CanvasTexture {
 const MODE_HEX: Record<CommuteMode, number> = {
   walk: 0xf59e0b,
   bike: 0x10b981,
+  bus: 0x0ea5e9,
   tram: 0x06b6d4,
   metro: 0x3b82f6,
   ferry: 0x0284c7,

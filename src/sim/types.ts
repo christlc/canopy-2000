@@ -251,7 +251,7 @@ export interface HistoryPoint {
   floodedTiles?: number;
 }
 
-export type CommuteMode = 'walk' | 'bike' | 'tram' | 'metro' | 'ferry' | 'car' | 'freight';
+export type CommuteMode = 'walk' | 'bike' | 'bus' | 'tram' | 'metro' | 'ferry' | 'car' | 'freight';
 
 export interface CommuteCorridor {
   mode: 'walk' | 'bike' | 'tram' | 'car';
@@ -1068,7 +1068,7 @@ export const TOOL_CATALOG: Record<Exclude<ToolId, 'none'>, ToolSpec> = {
     permeability: 0.25,
     retentionCap: 0.05,
     effectRadius: 0,
-    description: 'Stores 120 MWh of midday solar surplus to prevent evening brownouts and heatwave AC spikes.',
+    description: 'Stores 220 MWh of midday solar surplus to prevent evening brownouts and heatwave AC spikes.',
     accentColor: '#14b8a6',
   },
   district_cooling: {

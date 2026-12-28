@@ -1,10 +1,12 @@
 import { CARDINAL_DIRS, coordsOf, idxOf, inBounds } from '../world';
-import type {
-  CommuteCorridor,
-  CommuteMode,
-  CommuteRoute,
-  RouteQueryResult,
-  WorldState,
+import {
+  DIFFICULTY_PROFILES,
+  TOOL_CATALOG,
+  type CommuteCorridor,
+  type CommuteMode,
+  type CommuteRoute,
+  type RouteQueryResult,
+  type WorldState,
 } from '../types';
 
 /** Binary min-heap for fast multi-source Dijkstra over 1024+ tiles. */
@@ -1895,12 +1897,14 @@ function reconstructPath(parent: Int32Array, originIdx: number, destIdx: number)
   return path;
 }
 
-function classifyRouteMode(world: WorldState, path: number[]): CommuteMode {
+function classifyRouteMode(world: WorldState, path: number[], busCorridor?: Uint8Array): CommuteMode {
   if (path.length <= 1) return 'walk';
   const { tiles, tileTemp } = world;
   let metroCount = 0;
   let ferryCount = 0;
   let tramCount = 0;
+  let busStopCount = 0;
+  let busCorridorCount = 0;
   let bikeCount = 0;
   let streetCount = 0;
   let plazaCount = 0;
@@ -1912,6 +1916,8 @@ function classifyRouteMode(world: WorldState, path: number[]): CommuteMode {
     if (t.infra === 'metro_station') metroCount++;
     if (t.infra === 'ferry_pier') ferryCount++;
     if (t.network === 'tram_avenue') tramCount++;
+    if (t.infra === 'bus_stop' && t.powered && !t.flooded) busStopCount++;
+    if (busCorridor && busCorridor[idx] === 1) busCorridorCount++;
     if (t.network === 'bike_greenway' || t.sharedBike || t.infra === 'bike_hub') bikeCount++;
     if (t.network === 'complete_street') streetCount++;
     if (t.network === 'pedestrian_plaza' || t.infra === 'sponge_park') plazaCount++;
@@ -1921,12 +1927,19 @@ function classifyRouteMode(world: WorldState, path: number[]): CommuteMode {
   if (ferryCount >= 2) return 'ferry';
   if (metroCount >= 2) return 'metro';
   if (tramCount >= 2) return 'tram';
+  if (busStopCount >= 2 || (busStopCount >= 1 && busCorridorCount >= 2)) return 'bus';
   if (bikeCount >= 1) return 'bike';
+  if (busCorridorCount >= 3 && path.length >= 4) return 'bus';
   if (path.length <= 5 && (plazaCount > 0 || avgTemp <= 31)) return 'walk';
   if (streetCount >= 2 && (avgTemp > 30.5 || path.length > 6 || world.metrics.carPct > 28)) {
     return 'car';
   }
   return path.length <= 6 ? 'walk' : 'bike';
+}
+
+export function isTileOnBusCorridor(world: WorldState, idx: number): boolean {
+  if (idx < 0 || idx >= world.tiles.length) return false;
+  return findBusCorridorTiles(world)[idx] === 1;
 }
 
 /**
@@ -1939,7 +1952,7 @@ export function queryTileRoutes(world: WorldState, originIdx: number): RouteQuer
     originIdx,
     kind: 'empty',
     totalTrips: 0,
-    byMode: { walk: 0, bike: 0, tram: 0, metro: 0, ferry: 0, car: 0, freight: 0 },
+    byMode: { walk: 0, bike: 0, bus: 0, tram: 0, metro: 0, ferry: 0, car: 0, freight: 0 },
     routes: [],
   };
   if (originIdx < 0 || originIdx >= world.tiles.length) return empty;
@@ -1968,6 +1981,7 @@ export function queryTileRoutes(world: WorldState, originIdx: number): RouteQuer
   const invShopHuff = (d: number) => huffDecayWeight(d, SHOPPER_HUFF_DECAY);
   const invWorkHuff = (d: number) => huffDecayWeight(d, WORK_COMMUTE_HUFF_DECAY);
   const invHuff = invShopHuff;
+  const busCorridor = findBusCorridorTiles(world);
   const { dist, parent } = computeMultimodalGraph(world, [originIdx], 22);
   const oc = coordsOf(originIdx, size);
 
@@ -2010,7 +2024,7 @@ export function queryTileRoutes(world: WorldState, originIdx: number): RouteQuer
         const revPath = reconstructPath(parent, originIdx, c.idx);
         if (revPath.length < 2) continue;
         revPath.reverse(); // flow direction: neighborhood -> commercial hub
-        const mode = classifyRouteMode(world, revPath);
+        const mode = classifyRouteMode(world, revPath, busCorridor);
         const riders = Math.max(2, Math.round((c.score / scoreSum) * totalPeople));
         routes.push({
           fromIdx: c.idx,
@@ -2087,7 +2101,7 @@ export function queryTileRoutes(world: WorldState, originIdx: number): RouteQuer
         const revPath = reconstructPath(parent, originIdx, c.idx);
         if (revPath.length < 2) continue;
         revPath.reverse(); // neighborhood -> factory
-        const mode = classifyRouteMode(world, revPath);
+        const mode = classifyRouteMode(world, revPath, busCorridor);
         const riders = Math.max(2, Math.round((c.score / scoreSum) * staffedWorkers));
         routes.push({
           fromIdx: c.idx,
@@ -2170,7 +2184,7 @@ export function queryTileRoutes(world: WorldState, originIdx: number): RouteQuer
     for (const c of chosen) {
       const path = reconstructPath(parent, originIdx, c.idx);
       if (path.length < 2) continue;
-      const mode = classifyRouteMode(world, path);
+      const mode = classifyRouteMode(world, path, busCorridor);
       const riders = Math.max(2, Math.round((c.score / scoreSum) * Math.max(4, outboundCommuters)));
       commuterTotal += riders;
       routes.push({
@@ -2200,7 +2214,7 @@ export function queryTileRoutes(world: WorldState, originIdx: number): RouteQuer
         const revPath = reconstructPath(parent, originIdx, sc.idx);
         if (revPath.length < 2) continue;
         revPath.reverse();
-        const mode = classifyRouteMode(world, revPath);
+        const mode = classifyRouteMode(world, revPath, busCorridor);
         const riders = Math.max(2, Math.round((sc.score / sSum) * shopCount));
         mixedShoppers += riders;
         routes.push({
@@ -2240,7 +2254,7 @@ export function queryTileRoutes(world: WorldState, originIdx: number): RouteQuer
       const revPath = reconstructPath(parent, originIdx, c.idx);
       if (revPath.length < 2) continue;
       revPath.reverse();
-      const mode = classifyRouteMode(world, revPath);
+      const mode = classifyRouteMode(world, revPath, busCorridor);
       const riders = Math.max(2, Math.round((c.score / scoreSum) * baseTrips));
       routes.push({
         fromIdx: c.idx,
@@ -2269,12 +2283,14 @@ export function queryTileRoutes(world: WorldState, originIdx: number): RouteQuer
       if (
         (t.infra === 'metro_station' ||
           t.infra === 'tram_stop' ||
+          t.infra === 'bus_stop' ||
           t.infra === 'ferry_pier' ||
           (t.zone === 'commercial_hub' && t.tier >= 2)) &&
         manhattan >= 3
       ) {
         const ferryBoost = originTile.infra === 'ferry_pier' && t.infra === 'ferry_pier' ? 220 : 0;
-        trunks.push({ idx: i, score: (t.jobs + 40 + ferryBoost) * invHuff(dist[i]), mins: dist[i] });
+        const busBoost = originTile.infra === 'bus_stop' && t.infra === 'bus_stop' ? 200 : 0;
+        trunks.push({ idx: i, score: (t.jobs + 40 + ferryBoost + busBoost) * invHuff(dist[i]), mins: dist[i] });
       }
     }
 
@@ -2309,7 +2325,9 @@ export function queryTileRoutes(world: WorldState, originIdx: number): RouteQuer
             ? 'metro'
             : originTile.infra === 'tram_stop'
               ? 'tram'
-              : classifyRouteMode(world, path);
+              : originTile.infra === 'bus_stop' && (tiles[tr.idx].infra === 'bus_stop' || busCorridor[originIdx] === 1)
+                ? 'bus'
+                : classifyRouteMode(world, path, busCorridor);
       routes.push({
         fromIdx: originIdx,
         toIdx: tr.idx,
@@ -2319,6 +2337,19 @@ export function queryTileRoutes(world: WorldState, originIdx: number): RouteQuer
         minutes: Math.round(tr.mins * 10) / 10,
         path,
       });
+    }
+
+    if (originTile.infra === 'bus_stop') {
+      const activeBusLine = busCorridor[originIdx] === 1;
+      const riders = Math.round(world.stopRidership[originIdx] ?? 0);
+      const jam = Math.round(world.streetTraffic[originIdx] ?? 0);
+      if (!activeBusLine) {
+        summary = 'Add a 2nd Bus Stop along this street to open an active bus line';
+      } else if (jam >= 55) {
+        summary = `Active bus line · ${riders} boardings/day · Delayed by traffic (${jam} cars/hr)`;
+      } else {
+        summary = `Active electric bus corridor · ${riders} boardings/day`;
+      }
     }
   } else if (isStreet) {
     // Street / Bikeway / Tramway Query: pair distinct nearby homes & jobs linked across this corridor
@@ -2336,6 +2367,7 @@ export function queryTileRoutes(world: WorldState, originIdx: number): RouteQuer
     const usedJobs = new Set<number>();
     let commuteTotal = 0;
     let commuteFlows = 0;
+    const onBusCorridor = busCorridor[originIdx] === 1;
     for (const h of nearHomes) {
       if (commuteFlows >= 3) break;
       const j =
@@ -2347,11 +2379,15 @@ export function queryTileRoutes(world: WorldState, originIdx: number): RouteQuer
       if (toOrigin.length < 2 || fromOrigin.length < 2) continue;
       usedJobs.add(j.idx);
       const fullPath = [...toOrigin, ...fromOrigin.slice(1)];
-      let mode = classifyRouteMode(world, fullPath);
+      let mode = classifyRouteMode(world, fullPath, busCorridor);
       if (originTile.network === 'tram_avenue') mode = 'tram';
       else if (originTile.network === 'bike_greenway') mode = 'bike';
-      else if (originTile.network === 'complete_street' && world.streetTraffic[originIdx] >= 40 && commuteFlows === 0) {
-        mode = 'car';
+      else if (originTile.network === 'complete_street') {
+        if (world.streetTraffic[originIdx] >= 40 && commuteFlows === 0) {
+          mode = 'car';
+        } else if (onBusCorridor && (commuteFlows === 0 || commuteFlows === 1)) {
+          mode = 'bus';
+        }
       }
       const riders = Math.max(8, Math.round((tiles[h.idx].population + world.streetTraffic[originIdx]) * 0.4));
       commuteTotal += riders;
@@ -2410,12 +2446,14 @@ export function queryTileRoutes(world: WorldState, originIdx: number): RouteQuer
     const parts: string[] = [];
     if (commuteTotal > 0) parts.push(`${commuteTotal} commuters`);
     if (freightTotal > 0) parts.push(`${freightTotal} freight`);
+    if (onBusCorridor) parts.push('Bus corridor');
     if (parts.length > 0) summary = parts.join(' · ');
   }
 
   const byMode: Record<CommuteMode, number> = {
     walk: 0,
     bike: 0,
+    bus: 0,
     tram: 0,
     metro: 0,
     ferry: 0,
@@ -2435,5 +2473,160 @@ export function queryTileRoutes(world: WorldState, originIdx: number): RouteQuer
     summary,
     byMode,
     routes,
+  };
+}
+
+export interface CivicTileInfo {
+  kind: 'cooling_clinic' | 'civic_school' | 'resilience_depot';
+  operational: boolean;
+  fundingPct: number;
+  monthlyUpkeep: number;
+  reachMinutes: number;
+  coolingRadius?: number;
+  coolingStrengthC?: number;
+  networkConnected: boolean;
+  servedBlocks: number;
+  servedPop: number;
+  servedJobs: number;
+  cityCoveragePct: number;
+  effects: string[];
+}
+
+/**
+ * Computes live per-building coverage, reach, funding, and active effects for a Civic building
+ * (Cooling Clinic, Eco-School, or Resilience Depot) using the exact multimodal transit graph.
+ */
+export function inspectCivicTile(world: WorldState, idx: number): CivicTileInfo | null {
+  if (idx < 0 || idx >= world.tiles.length) return null;
+  const tile = world.tiles[idx];
+  if (
+    tile.infra !== 'cooling_clinic' &&
+    tile.infra !== 'civic_school' &&
+    tile.infra !== 'resilience_depot'
+  ) {
+    return null;
+  }
+
+  const { size, tiles, elevation } = world;
+  const { x, y } = coordsOf(idx, size);
+  const operational = tile.powered && !tile.flooded;
+  const fundingPct = world.metrics.civicFunding ?? 100;
+  const civicMult = Math.max(0.5, Math.min(1.2, fundingPct / 100));
+  const profile = DIFFICULTY_PROFILES[world.difficulty ?? 'standard'];
+  const monthlyUpkeep = Math.round(TOOL_CATALOG[tile.infra].upkeep * profile.upkeepMult * civicMult);
+  const reachMinutes = Math.round((tile.infra === 'resilience_depot' ? 11.5 + 5.0 * civicMult : 10 + 4.5 * civicMult) * 10) / 10;
+
+  let networkConnected = false;
+  for (const [dx, dy] of CARDINAL_DIRS) {
+    const nx = x + dx;
+    const ny = y + dy;
+    if (!inBounds(nx, ny, size)) continue;
+    const nt = tiles[idxOf(nx, ny, size)];
+    if (
+      nt.network !== 'none' ||
+      nt.infra === 'metro_station' ||
+      nt.infra === 'bike_hub' ||
+      nt.infra === 'ferry_pier' ||
+      nt.infra === 'grand_mobility_hub'
+    ) {
+      networkConnected = true;
+      break;
+    }
+  }
+
+  let servedBlocks = 0;
+  let servedPop = 0;
+  let servedJobs = 0;
+  let totalBuiltBlocks = 0;
+  let cityCoveredBlocks = 0;
+  const cityAccessArr =
+    tile.infra === 'cooling_clinic'
+      ? world.clinicAccess
+      : tile.infra === 'civic_school'
+        ? world.schoolAccess
+        : world.depotAccess;
+
+  const times = operational
+    ? computeMultimodalTimes(world, [idx], reachMinutes + 1, buildMultimodalGraphCtx(world))
+    : null;
+
+  for (let i = 0; i < tiles.length; i++) {
+    const t = tiles[i];
+    if (t.zone === 'none' || t.tier <= 0 || elevation[i] === 0) continue;
+    totalBuiltBlocks++;
+    if (cityAccessArr[i] >= 25) cityCoveredBlocks++;
+    if (!operational || !times) continue;
+    const c = coordsOf(i, size);
+    const inWalkIn = Math.hypot(c.x - x, c.y - y) <= 2.5;
+    if (inWalkIn || times[i] <= reachMinutes) {
+      servedBlocks++;
+      servedPop += t.population;
+      servedJobs += t.jobs;
+    }
+  }
+
+  const cityCoveragePct = totalBuiltBlocks > 0 ? Math.round((cityCoveredBlocks / totalBuiltBlocks) * 100) : 0;
+
+  if (tile.infra === 'cooling_clinic') {
+    const coolingRadius = Math.max(3, Math.round(6 * Math.sqrt(civicMult)));
+    const coolingStrengthC = Math.round(1.5 * civicMult * 10) / 10;
+    const transitCoolC = Math.round(1.1 * civicMult * 10) / 10;
+    return {
+      kind: tile.infra,
+      operational,
+      fundingPct,
+      monthlyUpkeep,
+      reachMinutes,
+      coolingRadius,
+      coolingStrengthC,
+      networkConnected,
+      servedBlocks,
+      servedPop,
+      servedJobs,
+      cityCoveragePct,
+      effects: [
+        `-${coolingStrengthC}°C local cooling aura (r=${coolingRadius}) & up to -${transitCoolC}°C via transit`,
+        'Blocks ≥33.5°C severe heat stress & grants +12 Happiness on >32°C blocks',
+        `+${Math.round(3.5 * civicMult * 10) / 10}–${Math.round(6 * civicMult * 10) / 10} Land Value · Unlocks Tier 3 growth`,
+      ],
+    };
+  }
+
+  if (tile.infra === 'civic_school') {
+    return {
+      kind: tile.infra,
+      operational,
+      fundingPct,
+      monthlyUpkeep,
+      reachMinutes,
+      networkConnected,
+      servedBlocks,
+      servedPop,
+      servedJobs,
+      cityCoveragePct,
+      effects: [
+        `+${Math.round(6 * civicMult * 10) / 10}–${Math.round(10 * civicMult * 10) / 10} Land Value · +5 Happiness on covered blocks`,
+        'Required to unlock Tier 4 density & §§§ Affluent development',
+        `Reach scales with Civic Funding (${fundingPct}%) & clear transit links`,
+      ],
+    };
+  }
+
+  return {
+    kind: tile.infra,
+    operational,
+    fundingPct,
+    monthlyUpkeep,
+    reachMinutes,
+    networkConnected,
+    servedBlocks,
+    servedPop,
+    servedJobs,
+    cityCoveragePct,
+    effects: [
+      'Microgrid backup keeps covered blocks powered during <35% brownouts',
+      'Extends flood tolerance (18→34 ticks) & outage/heat tolerance (20→32 ticks)',
+      'Cuts citywide storm repair bills by 22% per active depot (up to -65%)',
+    ],
   };
 }

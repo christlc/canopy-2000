@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Route, X } from 'lucide-react';
+import { Building2, Bus, Route, X, Zap } from 'lucide-react';
 import { TOOL_CATALOG, WEALTH_LABELS, ZONE_MAX_TIER, type CommuteMode, type InfraType } from '../sim/types';
 import { getSelectedTileEntity, useGameStore } from '../state/gameStore';
 
 const MODE_META: Record<CommuteMode, { label: string; color: string }> = {
   walk: { label: 'Walk', color: '#d97706' },
   bike: { label: 'Bike', color: '#059669' },
+  bus: { label: 'Bus', color: '#0ea5e9' },
   tram: { label: 'Tram', color: '#0891b2' },
   metro: { label: 'Metro', color: '#2563eb' },
   ferry: { label: 'Ferry', color: '#0284c7' },
@@ -67,6 +68,9 @@ export function TileInspector() {
     stopRidership,
     stopCapacity,
     routeQuery,
+    busCorridorActive,
+    civicInfo,
+    energyInfo,
   } = info;
 
   let title = elevation === 0 ? 'Coastal Bay / River' : 'Natural Meadow Terrace';
@@ -209,7 +213,202 @@ export function TileInspector() {
         </div>
       )}
 
-      {routeQuery.totalTrips > 0 && (
+      {civicInfo && (
+        <div id="civic-building-card" className="route-query-card">
+          <div className="route-query-head">
+            <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 700, color: '#3730a3' }}>
+              <Building2 size={13} color="#4f46e5" />
+              Civic Service Operations
+            </span>
+            <span
+              className="mono"
+              style={{
+                fontSize: 10.5,
+                fontWeight: 700,
+                color: civicInfo.operational ? '#0f766e' : '#dc2626',
+              }}
+            >
+              {civicInfo.operational ? `Funding ${civicInfo.fundingPct}%` : 'Offline'}
+            </span>
+          </div>
+
+          <div className="inspector-grid" style={{ marginTop: 4, marginBottom: 5 }}>
+            <div className="stat-box">
+              <div className="stat-box-label">Blocks Served</div>
+              <div className="stat-box-val">
+                {civicInfo.servedBlocks}
+                <span className="stat-box-sub">
+                  {civicInfo.servedPop.toLocaleString()} res · {civicInfo.servedJobs.toLocaleString()} jobs
+                </span>
+              </div>
+            </div>
+            <div className="stat-box">
+              <div className="stat-box-label">Transit Reach</div>
+              <div className="stat-box-val">
+                {civicInfo.reachMinutes} min
+                <span className="stat-box-sub">
+                  City cov {civicInfo.cityCoveragePct}%
+                </span>
+              </div>
+            </div>
+            <div className="stat-box">
+              <div className="stat-box-label">Monthly Upkeep</div>
+              <div className="stat-box-val" style={{ color: '#b45309' }}>
+                -§{civicInfo.monthlyUpkeep}/mo
+                <span className="stat-box-sub">
+                  {civicInfo.coolingRadius ? `Aura r=${civicInfo.coolingRadius}` : 'Walk-in r=2.5'}
+                </span>
+              </div>
+            </div>
+            <div className="stat-box">
+              <div className="stat-box-label">Network Link</div>
+              <div
+                className="stat-box-val"
+                style={{ color: civicInfo.networkConnected ? '#15803d' : '#d97706' }}
+              >
+                {civicInfo.networkConnected ? 'Connected' : 'Walk-in Only'}
+                <span className="stat-box-sub">
+                  {civicInfo.networkConnected ? 'Uses transit/streets' : 'Add street/transit'}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: 10.5, color: 'var(--ink-secondary)', lineHeight: 1.35 }}>
+            {civicInfo.effects.map((line, i) => (
+              <div key={i}>• {line}</div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {energyInfo && (
+        <div id="energy-building-card" className="route-query-card">
+          <div className="route-query-head">
+            <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 700, color: '#0f766e' }}>
+              <Zap size={13} color={energyInfo.operational ? '#0d9488' : '#dc2626'} />
+              Energy Facility Telemetry
+            </span>
+            <span
+              className="mono"
+              style={{
+                fontSize: 10.5,
+                fontWeight: 700,
+                color: !energyInfo.operational
+                  ? '#dc2626'
+                  : energyInfo.statusLabel === 'Night Idle' || energyInfo.statusLabel === 'Depleted'
+                    ? '#d97706'
+                    : '#0f766e',
+              }}
+            >
+              {energyInfo.statusLabel}
+            </span>
+          </div>
+
+          <div className="inspector-grid" style={{ marginTop: 4, marginBottom: 5 }}>
+            {energyInfo.kind === 'battery_bank' ? (
+              <>
+                <div className="stat-box">
+                  <div className="stat-box-label">Bank Storage</div>
+                  <div className="stat-box-val">
+                    {energyInfo.bankStoredMWh} / {energyInfo.storageCapMWh} MWh
+                    <span className="stat-box-sub">
+                      Grid charge {energyInfo.gridChargePct ?? 0}%
+                    </span>
+                  </div>
+                </div>
+                <div className="stat-box">
+                  <div className="stat-box-label">Grid Balance</div>
+                  <div
+                    className="stat-box-val"
+                    style={{ color: (energyInfo.gridNetMW ?? 0) >= 0 ? '#15803d' : '#d97706' }}
+                  >
+                    {(energyInfo.gridNetMW ?? 0) >= 0 ? `+${energyInfo.gridNetMW}` : energyInfo.gridNetMW} MW
+                    <span className="stat-box-sub">Upkeep -§{energyInfo.monthlyUpkeep}/mo</span>
+                  </div>
+                </div>
+              </>
+            ) : energyInfo.kind === 'district_cooling' ? (
+              <>
+                <div className="stat-box">
+                  <div className="stat-box-label">Blocks Cooled</div>
+                  <div className="stat-box-val">
+                    {energyInfo.cooledBlocks ?? 0}
+                    <span className="stat-box-sub">
+                      {(energyInfo.cooledPop ?? 0).toLocaleString()} res · -{energyInfo.acLoadCutPct}% AC
+                    </span>
+                  </div>
+                </div>
+                <div className="stat-box">
+                  <div className="stat-box-label">Power / Upkeep</div>
+                  <div className="stat-box-val" style={{ color: '#b45309' }}>
+                    {energyInfo.demandMW} MW
+                    <span className="stat-box-sub">-§{energyInfo.monthlyUpkeep}/mo · r={energyInfo.coolingRadius}</span>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="stat-box">
+                  <div className="stat-box-label">Live Output</div>
+                  <div
+                    className="stat-box-val"
+                    style={{ color: energyInfo.outputMW > 0 ? '#0f766e' : '#d97706' }}
+                  >
+                    {energyInfo.outputMW} MW
+                    <span className="stat-box-sub">
+                      Peak {energyInfo.peakMW} MW{energyInfo.demandMW > 0 ? ` · Load ${energyInfo.demandMW} MW` : ''}
+                    </span>
+                  </div>
+                </div>
+                <div className="stat-box">
+                  <div className="stat-box-label">Grid Share / Cost</div>
+                  <div className="stat-box-val">
+                    {energyInfo.cityGenSharePct}% of gen
+                    <span className="stat-box-sub">-§{energyInfo.monthlyUpkeep}/mo upkeep</span>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: 10.5, color: 'var(--ink-secondary)', lineHeight: 1.35 }}>
+            {energyInfo.factors.map((line, i) => (
+              <div key={i}>• {line}</div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {tile.infra === 'bus_stop' && (
+        <div id="bus-corridor-card" className="route-query-card">
+          <div className="route-query-head">
+            <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 700, color: '#0369a1' }}>
+              <Bus size={13} color="#0ea5e9" />
+              Electric Bus Line
+            </span>
+            <span
+              className="mono"
+              style={{
+                fontSize: 10.5,
+                fontWeight: 700,
+                color: !busCorridorActive ? '#d97706' : streetTraffic >= 55 ? '#dc2626' : '#0f766e',
+              }}
+            >
+              {!busCorridorActive ? 'Needs 2nd Stop' : streetTraffic >= 55 ? 'Traffic Delay' : 'Line Active'}
+            </span>
+          </div>
+          <div style={{ fontSize: 10.5, color: 'var(--ink-secondary)', lineHeight: 1.35 }}>
+            {!busCorridorActive
+              ? 'Place a 2nd Electric Bus Stop along this Complete Street to open a two-way bus corridor.'
+              : streetTraffic >= 55
+                ? `Street congestion (${Math.round(streetTraffic)} cars/hr) is slowing headways and trimming stop capacity.`
+                : 'Clear street corridor — buses run at full express speed (0.82 min/tile) and boost 15-min Civic reach.'}
+          </div>
+        </div>
+      )}
+
+      {(routeQuery.totalTrips > 0 || (tile.infra === 'bus_stop' && Boolean(routeQuery.summary))) && (
         <div id="route-query-panel" className="route-query-card">
           <div className="route-query-head">
             <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 700 }}>
@@ -226,7 +425,7 @@ export function TileInspector() {
             </div>
           )}
           <div className="mode-pill-row">
-            {(['walk', 'bike', 'tram', 'metro', 'ferry', 'car', 'freight'] as CommuteMode[]).map((mode) => {
+            {(['walk', 'bike', 'bus', 'tram', 'metro', 'ferry', 'car', 'freight'] as CommuteMode[]).map((mode) => {
               const count = routeQuery.byMode[mode];
               if (count <= 0) return null;
               return (

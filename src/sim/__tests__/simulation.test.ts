@@ -16,8 +16,8 @@ import { createWorldFromPreset } from '../terrainGen';
 import { refreshDerivedSystems, stepSimulation } from '../engine';
 import { stepMicroclimate } from '../systems/microclimate';
 import { recomputeFlowGraph, stepHydrology } from '../systems/hydrology';
-import { computeIsochrone, queryTileRoutes, stepMobility } from '../systems/mobility';
-import { stepEnergy } from '../systems/energy';
+import { computeIsochrone, inspectCivicTile, queryTileRoutes, stepMobility } from '../systems/mobility';
+import { inspectEnergyTile, stepEnergy } from '../systems/energy';
 import { stepGrowth } from '../systems/growth';
 import { dispatchEmergencyAction, getEmergencyActionCost, triggerClimateEvent } from '../systems/events';
 import { issueGreenBond, repayGreenBond, stepEconomy } from '../systems/economy';
@@ -2214,6 +2214,107 @@ describe('Pass B Deep Loop: Parcels, Milestones, Landmarks, Trade, Dilemmas, Sce
     expect(fresh.metrics.demand.eco_industry).toBeLessThanOrEqual(-15);
     expect(fresh.tiles[idxOf(10, 9, 16)].tier).toBe(0);
     expect(fresh.tiles[idxOf(10, 9, 16)].bottleneck).toContain('Low Eco-Industry demand');
+  });
+
+  it('reports bus usage in Route Query for bus stops, corridors, and riders, and provides live civic and energy facility telemetry', () => {
+    const w = createEmptyWorld('coastal_bay', 888, 22);
+    w.elevation.fill(2);
+    // Coastal row along y=0 so wind turbine gets coastal bonus when adjacent
+    for (let x = 0; x < 22; x++) {
+      w.elevation[idxOf(x, 0, 22)] = 0;
+    }
+    w.elevation[idxOf(5, 1, 22)] = 3; // Terrace L3 bordering water at (5,0)
+
+    // Energy facilities
+    applyToolToTile(w, 5, 1, 'wind_turbine', { free: true });
+    applyToolToTile(w, 6, 2, 'solar_array', { free: true });
+    applyToolToTile(w, 7, 2, 'battery_bank', { free: true });
+    applyToolToTile(w, 12, 11, 'district_cooling', { free: true });
+    w.metrics.batteryStoredMWh = 110;
+
+    // Street corridor with 1 bus stop initially
+    for (let x = 3; x <= 16; x++) {
+      applyToolToTile(w, x, 10, 'complete_street', { free: true });
+    }
+    applyToolToTile(w, 5, 10, 'bus_stop', { free: true });
+
+    // Residential hub on west & jobs on east
+    applyToolToTile(w, 4, 9, 'green_res', { free: true });
+    w.tiles[idxOf(4, 9, 22)].tier = 3;
+    w.tiles[idxOf(4, 9, 22)].population = 64;
+    applyToolToTile(w, 14, 9, 'commercial_hub', { free: true });
+    w.tiles[idxOf(14, 9, 22)].tier = 3;
+    w.tiles[idxOf(14, 9, 22)].jobs = 92;
+
+    // Civic buildings
+    applyToolToTile(w, 6, 9, 'cooling_clinic', { free: true });
+    applyToolToTile(w, 7, 9, 'civic_school', { free: true });
+    applyToolToTile(w, 8, 9, 'resilience_depot', { free: true });
+
+    w.clock.hour = 13;
+    w.clock.season = 'summer';
+    refreshDerivedSystems(w, true);
+
+    // Single bus stop warns that a 2nd stop is needed
+    const singleStopQuery = queryTileRoutes(w, idxOf(5, 10, 22));
+    expect(singleStopQuery.summary).toContain('2nd Bus Stop');
+
+    // Add 2nd Bus Stop to activate electric bus corridor
+    applyToolToTile(w, 14, 10, 'bus_stop', { free: true });
+    refreshDerivedSystems(w, false);
+
+    const stopQuery = queryTileRoutes(w, idxOf(5, 10, 22));
+    expect(stopQuery.byMode.bus).toBeGreaterThan(0);
+    expect(stopQuery.summary).toContain('Active');
+
+    const streetQuery = queryTileRoutes(w, idxOf(9, 10, 22));
+    expect(streetQuery.byMode.bus).toBeGreaterThan(0);
+    expect(streetQuery.summary).toContain('Bus corridor');
+
+    const homeQuery = queryTileRoutes(w, idxOf(4, 9, 22));
+    expect(homeQuery.byMode.bus).toBeGreaterThan(0);
+
+    // Civic building telemetry
+    const clinicInfo = inspectCivicTile(w, idxOf(6, 9, 22));
+    expect(clinicInfo).not.toBeNull();
+    expect(clinicInfo!.operational).toBe(true);
+    expect(clinicInfo!.networkConnected).toBe(true);
+    expect(clinicInfo!.servedBlocks).toBeGreaterThanOrEqual(2);
+    expect(clinicInfo!.servedPop).toBeGreaterThanOrEqual(64);
+    expect(clinicInfo!.coolingRadius).toBe(6);
+
+    const schoolInfo = inspectCivicTile(w, idxOf(7, 9, 22));
+    expect(schoolInfo!.reachMinutes).toBeCloseTo(14.5, 1);
+    expect(schoolInfo!.monthlyUpkeep).toBeGreaterThan(0);
+
+    const depotInfo = inspectCivicTile(w, idxOf(8, 9, 22));
+    expect(depotInfo!.reachMinutes).toBeCloseTo(16.5, 1);
+
+    // Energy building telemetry
+    const windInfo = inspectEnergyTile(w, idxOf(5, 1, 22));
+    expect(windInfo).not.toBeNull();
+    // L3 (+44%) + coastal (+25%) => 22 * 1.69 = 37.2 MW
+    expect(windInfo!.outputMW).toBeCloseTo(37.2, 1);
+    expect(windInfo!.factors.some((f) => f.includes('Coastal breeze'))).toBe(true);
+
+    const solarDay = inspectEnergyTile(w, idxOf(6, 2, 22));
+    expect(solarDay!.outputMW).toBeGreaterThan(35);
+    expect(solarDay!.statusLabel).toBe('Generating');
+
+    w.clock.hour = 23;
+    stepEnergy(w, false);
+    const solarNight = inspectEnergyTile(w, idxOf(6, 2, 22));
+    expect(solarNight!.outputMW).toBe(0);
+    expect(solarNight!.statusLabel).toBe('Night Idle');
+
+    const battInfo = inspectEnergyTile(w, idxOf(7, 2, 22));
+    expect(battInfo!.storageCapMWh).toBe(220);
+    expect(battInfo!.bankStoredMWh).toBeCloseTo(110, 1);
+
+    const coolingInfo = inspectEnergyTile(w, idxOf(12, 11, 22));
+    expect(coolingInfo!.demandMW).toBe(7);
+    expect(coolingInfo!.cooledBlocks).toBeGreaterThanOrEqual(1);
+    expect(coolingInfo!.acLoadCutPct).toBe(35);
   });
 });
 
