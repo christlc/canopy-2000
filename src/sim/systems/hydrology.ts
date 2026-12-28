@@ -266,8 +266,8 @@ export function stepHydrology(world: WorldState): void {
     }
   }
 
-  // Step 3b: Watershed Sponge Capture — retention basins (radius 2) & sponge parks (radius 1)
-  // actively draw excess surface runoff from neighboring tiles into their storage buffers!
+  // Step 3b: Watershed Sponge Capture — retention basins (radius 3) & sponge parks/wetlands (radius 2)
+  // actively draw excess surface runoff from neighboring blocks into their storage buffers!
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const idx = idxOf(x, y, size);
@@ -278,17 +278,18 @@ export function stepHydrology(world: WorldState): void {
       let room = Math.max(0, cap - retentionFill[idx]);
       if (room <= 0.01) continue;
 
-      const radius = infra === 'retention_pond' ? 2 : 1;
+      const radius = infra === 'retention_pond' ? 3 : 2;
       for (let dy = -radius; dy <= radius && room > 0.01; dy++) {
         for (let dx = -radius; dx <= radius && room > 0.01; dx++) {
           if (dx === 0 && dy === 0) continue;
+          if (Math.hypot(dx, dy) > radius + 0.25) continue;
           const nx = x + dx;
           const ny = y + dy;
           if (!inBounds(nx, ny, size)) continue;
           const nIdx = idxOf(nx, ny, size);
           if (elevation[nIdx] === 0 || waterDepth[nIdx] <= 0.14) continue;
 
-          const draw = Math.min(waterDepth[nIdx] - 0.1, room * 0.45);
+          const draw = Math.min(waterDepth[nIdx] - 0.08, room * 0.5);
           if (draw > 0) {
             waterDepth[nIdx] -= draw;
             retentionFill[idx] += draw;

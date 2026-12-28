@@ -114,6 +114,38 @@ describe('Sponge City Hydrology & Storm Surge', () => {
 
     expect(world.waterDepth[idxOf(2, 6, 10)]).toBeLessThan(world.waterDepth[idxOf(7, 6, 10)]);
   });
+
+  it('keeps Complete Streets passable near Sponge Parks (r=2) and Basins (r=3) during Cloudbursts while unbuffered downhill zones still flood', () => {
+    const w = createEmptyWorld('coastal_bay', 19, 16);
+    for (let y = 0; y < 16; y++) {
+      for (let x = 0; x < 16; x++) {
+        // Gentle north-to-south slope draining toward southern bay
+        w.elevation[idxOf(x, y, 16)] = y >= 14 ? 0 : y >= 10 ? 1 : y >= 5 ? 2 : 3;
+      }
+    }
+    // Buffered east-west street on west half (x=2..6, y=8) with Sponge Park 2 tiles away & Basin 3 tiles away
+    for (let x = 2; x <= 6; x++) {
+      applyToolToTile(w, x, 8, 'complete_street', { free: true });
+    }
+    applyToolToTile(w, 2, 6, 'sponge_park', { free: true }); // distance 2 from (2,8)
+    applyToolToTile(w, 6, 5, 'retention_pond', { free: true }); // distance 3 from (6,8)
+
+    // Unbuffered concrete commercial corridor uphill on east half draining into lowland (x=12, y=10)
+    for (let y = 4; y <= 10; y++) {
+      applyToolToTile(w, 12, y, 'commercial_hub', { free: true });
+      w.tiles[idxOf(12, y, 16)].tier = 3;
+    }
+
+    recomputeFlowGraph(w);
+    triggerClimateEvent(w, 'cloudburst', 24);
+    for (let t = 0; t < 8; t++) {
+      stepHydrology(w);
+    }
+
+    expect(w.tiles[idxOf(2, 8, 16)].flooded).toBe(false);
+    expect(w.tiles[idxOf(6, 8, 16)].flooded).toBe(false);
+    expect(w.tiles[idxOf(12, 10, 16)].flooded).toBe(true);
+  });
 });
 
 describe('15-Minute Multimodal Mobility & Last-Mile Bike Hubs', () => {

@@ -440,7 +440,7 @@ export class TerrainRenderer {
           m.scale.set(0.76, 1, 0.76);
           this.floodGroup.add(m);
           this.floodMeshes.push(m);
-        } else if (depth > 0.22) {
+        } else if (depth > 0.34) {
           const { wx, wz } = tileWorldCenter(x, y, size);
           const geom = tilePlane.clone();
           const m = new THREE.Mesh(geom, this.floodMat);
