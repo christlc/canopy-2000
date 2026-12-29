@@ -94,6 +94,7 @@ export class IsoSceneController {
   private rafId = 0;
   private clock = new THREE.Clock();
   private lastShadowUpdateMs = 0;
+  private lastShadowWorldSize = 0;
 
   constructor(container: HTMLElement, initialWorld: WorldState, callbacks: IsoSceneCallbacks) {
     this.container = container;
@@ -112,8 +113,8 @@ export class IsoSceneController {
       (this.frustumSize * aspect) / 2,
       this.frustumSize / 2,
       -this.frustumSize / 2,
-      -80,
-      180
+      -120,
+      240
     );
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
@@ -138,16 +139,11 @@ export class IsoSceneController {
     this.sunLight = new THREE.DirectionalLight(0xfff4d9, 1.55);
     this.sunLight.position.set(18, 28, 16);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.width = 1024;
-    this.sunLight.shadow.mapSize.height = 1024;
+    this.sunLight.shadow.mapSize.width = 1536;
+    this.sunLight.shadow.mapSize.height = 1536;
     this.sunLight.shadow.camera.near = 2;
-    this.sunLight.shadow.camera.far = 110;
-    const d = 32;
-    this.sunLight.shadow.camera.left = -d;
-    this.sunLight.shadow.camera.right = d;
-    this.sunLight.shadow.camera.top = d;
-    this.sunLight.shadow.camera.bottom = -d;
     this.sunLight.shadow.bias = -0.0008;
+    this.syncShadowBounds(initialWorld.size);
     this.scene.add(this.sunLight);
 
     this.scene.add(this.terrain.group);
@@ -168,6 +164,18 @@ export class IsoSceneController {
     this.animate();
   }
 
+  private syncShadowBounds(worldSize: number): void {
+    if (this.lastShadowWorldSize === worldSize) return;
+    this.lastShadowWorldSize = worldSize;
+    const d = Math.max(32, Math.ceil(worldSize * 0.78));
+    this.sunLight.shadow.camera.left = -d;
+    this.sunLight.shadow.camera.right = d;
+    this.sunLight.shadow.camera.top = d;
+    this.sunLight.shadow.camera.bottom = -d;
+    this.sunLight.shadow.camera.far = Math.max(110, worldSize * 2.8);
+    this.sunLight.shadow.camera.updateProjectionMatrix();
+  }
+
   public syncWorld(
     world: WorldState,
     opts: {
@@ -181,6 +189,7 @@ export class IsoSceneController {
     }
   ): void {
     this.world = world;
+    this.syncShadowBounds(world.size);
     this.activeTool = opts.activeTool;
     this.activeLens = opts.activeLens;
     this.xraySpotlight = opts.xraySpotlight;
@@ -259,12 +268,13 @@ export class IsoSceneController {
   }
 
   public zoomBy(factor: number): void {
-    this.desiredZoom = Math.max(0.55, Math.min(2.8, this.desiredZoom * factor));
+    const minZoom = this.world.size >= 64 ? 0.34 : this.world.size >= 48 ? 0.44 : 0.55;
+    this.desiredZoom = Math.max(minZoom, Math.min(2.8, this.desiredZoom * factor));
   }
 
   public resetCamera(): void {
     this.desiredTarget.set(0, 0.5, 0);
-    this.desiredZoom = 1.05;
+    this.desiredZoom = this.world.size >= 64 ? 0.82 : 1.05;
     this.desiredAzimuth = Math.PI / 4;
   }
 
@@ -343,10 +353,11 @@ export class IsoSceneController {
     this.hemiLight.intensity += (hemiIntensity - this.hemiLight.intensity) * 0.08;
 
     const sunAngle = (sunProgress - 0.5) * Math.PI * 0.85;
+    const sunScale = Math.max(1, world.size / 32);
     this.sunLight.position.set(
-      Math.cos(sunAngle) * 24,
-      14 + sunElevAngle * 18,
-      Math.sin(sunAngle) * 20 + 8
+      Math.cos(sunAngle) * 24 * sunScale,
+      (14 + sunElevAngle * 18) * sunScale,
+      (Math.sin(sunAngle) * 20 + 8) * sunScale
     );
   }
 
@@ -790,7 +801,8 @@ export class IsoSceneController {
     this.agents.animate(this.world, deltaSec, this.paused);
     this.overlay.animateRoutes(deltaSec);
 
-    if (!this.paused && nowMs - this.lastShadowUpdateMs > 250) {
+    const shadowIntervalMs = this.world.size >= 64 ? 1200 : 500;
+    if (!this.paused && nowMs - this.lastShadowUpdateMs > shadowIntervalMs) {
       this.lastShadowUpdateMs = nowMs;
       this.renderer.shadowMap.needsUpdate = true;
     }

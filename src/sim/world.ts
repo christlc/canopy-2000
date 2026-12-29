@@ -860,7 +860,7 @@ export interface SerializedWorld {
   elevation: number[];
   waterDepth: number[];
   retentionFill: number[];
-  tiles: TileEntity[];
+  tiles: Array<TileEntity | null>;
   history?: WorldState['history'];
   // v2 Pass B fields (optional for seamless v1 migration)
   ownedParcels?: boolean[];
@@ -883,6 +883,37 @@ export interface SerializedWorld {
   annualStats?: WorldState['annualStats'];
   scenario?: WorldState['scenario'];
   districts?: WorldState['districts'];
+}
+
+function isDefaultEmptyTile(t: TileEntity): boolean {
+  return (
+    t.zone === 'none' &&
+    t.network === 'none' &&
+    t.infra === 'none' &&
+    t.tier === 0 &&
+    t.population === 0 &&
+    t.jobs === 0 &&
+    t.growthProgress === 0 &&
+    !t.flooded &&
+    t.floodedTicks === 0 &&
+    t.heightCap === 4 &&
+    !t.sharedBike &&
+    !t.sharedStreet &&
+    !t.affordableLock &&
+    !t.dilapidated &&
+    !t.distressTicks &&
+    !t.constructionTicks &&
+    !t.gentrifyProgress
+  );
+}
+
+function roundCompactArray(arr: Float32Array): number[] {
+  const out = new Array<number>(arr.length);
+  for (let i = 0; i < arr.length; i++) {
+    const v = arr[i];
+    out[i] = v < 0.001 ? 0 : Math.round(v * 1000) / 1000;
+  }
+  return out;
 }
 
 export function serializeWorld(world: WorldState): SerializedWorld {
@@ -909,9 +940,9 @@ export function serializeWorld(world: WorldState): SerializedWorld {
       demand: { ...world.metrics.demand },
     },
     elevation: Array.from(world.elevation),
-    waterDepth: Array.from(world.waterDepth),
-    retentionFill: Array.from(world.retentionFill),
-    tiles: world.tiles.map((t) => ({ ...t })),
+    waterDepth: roundCompactArray(world.waterDepth),
+    retentionFill: roundCompactArray(world.retentionFill),
+    tiles: world.tiles.map((t) => (isDefaultEmptyTile(t) ? null : { ...t })),
     history: world.history.map((h) => ({ ...h })),
     ownedParcels: [...world.ownedParcels],
     sandboxMode: world.sandboxMode,
@@ -972,10 +1003,15 @@ export function deserializeWorld(data: SerializedWorld): WorldState {
   world.elevation.set(data.elevation);
   world.waterDepth.set(data.waterDepth);
   world.retentionFill.set(data.retentionFill);
-  world.tiles = data.tiles.map((t) => ({
-    ...t,
-    wealth: t.wealth ?? (t.zone !== 'none' && t.tier > 0 ? (t.tier >= 3 ? 2 : 1) : undefined),
-  }));
+  world.tiles = data.tiles.map((t, i) => {
+    if (!t) {
+      return createEmptyTile(i % data.size, Math.floor(i / data.size), data.seed);
+    }
+    return {
+      ...t,
+      wealth: t.wealth ?? (t.zone !== 'none' && t.tier > 0 ? (t.tier >= 3 ? 2 : 1) : undefined),
+    };
+  });
   world.history = (data.history ?? []).map((h) => ({ ...h }));
   world.districts = (data.districts ?? []).map((d) => ({ ...d }));
 

@@ -62,7 +62,7 @@ export type HeadlessCommand =
       cmd: 'new';
       preset: MapPresetId;
       seed?: number;
-      size?: 32 | 48;
+      size?: 32 | 48 | 64;
       difficulty?: FiscalDifficulty;
       sandbox?: boolean;
       allParcels?: boolean;
@@ -701,7 +701,8 @@ export function parseReplLine(rawLine: string, defaultColor: boolean = true): Pa
   if (op === 'new') {
     const preset = (parts[1] ?? 'demo_city') as MapPresetId;
     const sizeRaw = num(parts[2]);
-    const size = sizeRaw === 48 ? 48 : 32;
+    const size: 32 | 48 | 64 =
+      sizeRaw === 64 ? 64 : sizeRaw === 48 ? 48 : sizeRaw === 32 ? 32 : preset === 'demo_city' ? 32 : 64;
     const diffCandidate = parts[3] && !parts[3].startsWith('--') ? (parts[3] as FiscalDifficulty) : 'standard';
     const terraform = parts.some((p) => p.toLowerCase() === '--terraform');
     return { kind: 'cmd', command: { cmd: 'new', preset, size, difficulty: diffCandidate, terraform } };

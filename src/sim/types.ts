@@ -1,4 +1,6 @@
 export const GRID_SIZE = 32;
+export type MapSize = 32 | 48 | 64;
+export const DEFAULT_NEW_MAP_SIZE: MapSize = 64;
 
 export type ZoneType =
   | 'none'

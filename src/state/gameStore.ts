@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import {
+  DEFAULT_NEW_MAP_SIZE,
   DIFFICULTY_PROFILES,
   TOOL_CATALOG,
   type ClimateEventType,
@@ -7,6 +8,7 @@ import {
   type FiscalDifficulty,
   type LensType,
   type MapPresetId,
+  type MapSize,
   type OrdinanceId,
   type ScenarioId,
   type ScenarioMedal,
@@ -155,7 +157,7 @@ export interface GameStoreState {
   renameCity: (name: string) => void;
   undo: () => void;
   redo: () => void;
-  loadPreset: (preset: MapPresetId, seed?: number, size?: 32 | 48, options?: PresetOptions) => void;
+  loadPreset: (preset: MapPresetId, seed?: number, size?: MapSize, options?: PresetOptions) => void;
   saveToLocal: () => void;
   loadFromLocal: () => void;
   saveToSlot: (slot: 1 | 2 | 3) => void;
@@ -783,7 +785,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   loadPreset: (preset, seed, size, options) => {
-    const w = createWorldFromPreset(preset, seed ?? Math.floor(Date.now() % 100000), size, options);
+    const resolvedSize = size ?? (preset === 'demo_city' ? 32 : DEFAULT_NEW_MAP_SIZE);
+    const w = createWorldFromPreset(preset, seed ?? Math.floor(Date.now() % 100000), resolvedSize, options);
     const inTf = Boolean(w.terraformMode);
     set((s) => ({
       world: w,

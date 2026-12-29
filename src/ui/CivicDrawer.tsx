@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import {
   BORDER_NEIGHBORS,
+  DEFAULT_NEW_MAP_SIZE,
   DIFFICULTY_PROFILES,
   MAP_PRESETS,
   MILESTONE_TIERS,
@@ -27,6 +28,7 @@ import {
   TOOL_CATALOG,
   TRADE_CONTRACTS,
   type FiscalDifficulty,
+  type MapSize,
   type ZoneType,
 } from '../sim/types';
 import { SCENARIO_CATALOG } from '../sim/systems/scenarios';
@@ -72,7 +74,7 @@ export function CivicDrawer() {
   const exportSaveJson = useGameStore((s) => s.exportSaveJson);
   const renameCity = useGameStore((s) => s.renameCity);
 
-  const [newMapSize, setNewMapSize] = useState<32 | 48>(48);
+  const [newMapSize, setNewMapSize] = useState<MapSize>(DEFAULT_NEW_MAP_SIZE);
   const [newAllParcels, setNewAllParcels] = useState<boolean>(false);
   const [newSandbox, setNewSandbox] = useState<boolean>(false);
   const [newTerraform, setNewTerraform] = useState<boolean>(false);
@@ -880,22 +882,29 @@ export function CivicDrawer() {
               Start New Map / Preset
             </div>
             <div className="map-config-box">
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
                 <span style={{ fontSize: 11, fontWeight: 700 }}>Map Scale</span>
-                <div style={{ display: 'flex', gap: 4 }}>
+                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
                   <button
                     id="btn-size-32"
                     className={`cap-pill ${newMapSize === 32 ? 'active' : ''}`}
                     onClick={() => setNewMapSize(32)}
                   >
-                    32×32 Diorama
+                    32×32
                   </button>
                   <button
                     id="btn-size-48"
                     className={`cap-pill ${newMapSize === 48 ? 'active' : ''}`}
                     onClick={() => setNewMapSize(48)}
                   >
-                    48×48 Metropolis
+                    48×48
+                  </button>
+                  <button
+                    id="btn-size-64"
+                    className={`cap-pill ${newMapSize === 64 ? 'active' : ''}`}
+                    onClick={() => setNewMapSize(64)}
+                  >
+                    64×64 Region
                   </button>
                 </div>
               </div>

@@ -19,7 +19,7 @@ interface CliArgs {
   saveFile?: string;
   scriptFile?: string;
   seed: number;
-  size: 32 | 48;
+  size?: 32 | 48 | 64;
   difficulty: FiscalDifficulty;
   sandbox?: boolean;
   allParcels?: boolean;
@@ -55,15 +55,15 @@ Options:
   --scenario <id>       harbor_surge | heat_dome | transit_miracle
   --load <file.json>    Load a Canopy 2000 v1/v2 save JSON file (100% compatible with browser saves)
   --save <file.json>    Write final world state to a save JSON file
-  --size <32|48>        Map size for fresh presets (default: 32)
+  --size <32|48|64>     Map size for fresh presets (default: 64)
   --seed <number>       Deterministic PRNG seed (default: 2042)
   --difficulty <id>     cozy | standard | veteran (default: standard)
   --sandbox             Enable Sandbox Mode (all tools & free expansion)
-  --all-parcels         Unlock all 3x3 expansion parcels on 48x48 maps
+  --all-parcels         Unlock all 3x3 expansion parcels on 48x48/64x64 maps
   --terraform           Start fresh map in Pre-Founding Terrain Sculptor (§0 free Raise/Lower)
   --weather <event>     Trigger weather at start: clear | heatwave | cloudburst | storm_surge
   --lens <name>         Map lens: diorama | elevation | thermal | stormwater | reach | land_value | traffic
-  --region <x,y,w,h>    Crop ASCII map output to a viewport region (great for 48x48 maps)
+  --region <x,y,w,h>    Crop ASCII map output to a viewport region (great for 48x48/64x64 maps)
   --stop-on-dilemma     Pause batch step when a Mayor's Desk Dilemma arrives
   --stop-on-deficit     Pause batch step when treasury or cashflow goes negative
   --stop-on-receivership Pause batch step if city enters Municipal Receivership
@@ -85,7 +85,6 @@ function parseArgs(argv: string[]): CliArgs {
   const args: CliArgs = {
     preset: 'demo_city',
     seed: 2042,
-    size: 32,
     difficulty: 'standard',
     stopOn: [],
     lens: 'diorama',
@@ -121,9 +120,11 @@ function parseArgs(argv: string[]): CliArgs {
       case '--seed':
         args.seed = Number(next()) || 2042;
         break;
-      case '--size':
-        args.size = Number(next()) === 48 ? 48 : 32;
+      case '--size': {
+        const s = Number(next());
+        args.size = s === 64 ? 64 : s === 48 ? 48 : 32;
         break;
+      }
       case '--difficulty':
       case '--diff':
         args.difficulty = next() as FiscalDifficulty;

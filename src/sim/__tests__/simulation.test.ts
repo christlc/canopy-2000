@@ -2416,6 +2416,38 @@ describe('Pass B Deep Loop: Parcels, Milestones, Landmarks, Trade, Dilemmas, Sce
     expect(useGameStore.getState().activeTool).toBe('inspect');
     expect(useGameStore.getState().activeCategory).toBe('tools');
   });
+
+  it('defaults fresh presets to 64x64 Region size with compact serialization and responsive mobility caching', () => {
+    useGameStore.getState().loadPreset('coastal_bay', 2026);
+    const w = useGameStore.getState().world;
+    expect(w.size).toBe(64);
+    expect(w.tiles).toHaveLength(64 * 64);
+    expect(w.ownedParcels.filter(Boolean)).toHaveLength(1);
+    expect(w.ownedParcels[4]).toBe(true);
+
+    // Starter wind turbine and battery bank should be placed inside the central parcel
+    const hasTurbine = w.tiles.some((t) => t.infra === 'wind_turbine');
+    const hasBattery = w.tiles.some((t) => t.infra === 'battery_bank');
+    expect(hasTurbine).toBe(true);
+    expect(hasBattery).toBe(true);
+
+    // Compact serialization omits untouched empty tiles and restores them losslessly
+    const serialized = serializeWorld(w);
+    const nullTiles = serialized.tiles.filter((t) => t === null).length;
+    expect(nullTiles).toBeGreaterThan(3900);
+    const jsonSizeKB = JSON.stringify(serialized).length / 1024;
+    expect(jsonSizeKB).toBeLessThan(120);
+    const restored = deserializeWorld(JSON.parse(JSON.stringify(serialized)));
+    expect(restored.size).toBe(64);
+    expect(restored.tiles).toHaveLength(64 * 64);
+    expect(restored.tiles.some((t) => t.infra === 'wind_turbine')).toBe(true);
+
+    // Advance 6 ticks and verify mobility & simulation run cleanly
+    for (let i = 0; i < 6; i++) {
+      stepSimulation(restored);
+    }
+    expect(restored.clock.tick).toBe(6);
+  });
 });
 
 

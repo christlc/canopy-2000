@@ -53,6 +53,36 @@ function recordHistorySnapshot(world: WorldState): void {
   }
 }
 
+const mobilityCache = new WeakMap<WorldState, { sig: string; settling: boolean }>();
+
+function computeMobilitySignature(world: WorldState): string {
+  const { tiles, metrics, ordinances, tradeContracts } = world;
+  let hash = 2166136261 >>> 0;
+  let floodedCount = 0;
+  let poweredCount = 0;
+  for (let i = 0; i < tiles.length; i++) {
+    const t = tiles[i];
+    if (t.flooded) floodedCount++;
+    if (t.powered) poweredCount++;
+    if (t.network !== 'none' || t.infra !== 'none' || t.zone !== 'none') {
+      // Structural mix covering network/infra/zone/tier/wealth/shared flags
+      const code =
+        (t.network.charCodeAt(0) * 31 +
+          t.infra.charCodeAt(0) * 17 +
+          t.zone.charCodeAt(0) * 13 +
+          t.tier * 7 +
+          (t.wealth ?? 0) * 3 +
+          (t.sharedBike ? 128 : 0) +
+          (t.sharedStreet ? 256 : 0)) ^
+        (i + 1);
+      hash = Math.imul(hash ^ code, 16777619) >>> 0;
+    }
+  }
+  const brownoutBucket = Math.round((metrics.brownoutRatio ?? 0) * 10);
+  const synergyBit = metrics.activeSynergies?.includes('Inclusive 15-Minute City') ? 1 : 0;
+  return `${world.size}|${hash}|${floodedCount}|${poweredCount}|${metrics.transitFunding}|${metrics.civicFunding}|${ordinances.bike_rebate ? 1 : 0}|${ordinances.free_transit ? 1 : 0}|${tradeContracts.rail_pact ? 1 : 0}|${tradeContracts.eco_freight ? 1 : 0}|${brownoutBucket}|${synergyBit}`;
+}
+
 /**
  * Recomputes all spatial fields without advancing time, growth, or battery storage.
  * Ideal right after player builds/bulldozes, undoes, or loads a saved map.
@@ -64,6 +94,7 @@ export function refreshDerivedSystems(world: WorldState, terrainDirty: boolean =
   stepMicroclimate(world);
   stepEnergy(world, false);
   stepMobility(world);
+  mobilityCache.set(world, { sig: computeMobilitySignature(world), settling: false });
   refreshLandValue(world);
   stepEconomy(world, false);
   stepMilestones(world);
@@ -84,7 +115,26 @@ export function stepSimulation(world: WorldState): void {
   stepMicroclimate(world);
   stepHydrology(world);
   stepEnergy(world, true);
-  stepMobility(world);
+
+  // Recompute full multimodal mobility every 4 ticks (8 in-game hrs), or immediately whenever
+  // city roads, zones, tiers, flooding, brownouts, funding, or ordinances changed.
+  const prevCache = mobilityCache.get(world);
+  const sig = computeMobilitySignature(world);
+  const periodicRefresh = world.clock.tick % 4 === 0;
+  const structuralChange = !prevCache || prevCache.sig !== sig;
+  if (structuralChange || prevCache.settling || periodicRefresh) {
+    const prevTraffic = world.metrics.avgStreetTraffic ?? 0;
+    const prevCongested = world.metrics.congestedStreets ?? 0;
+    stepMobility(world);
+    const trafficShifted =
+      Math.abs((world.metrics.avgStreetTraffic ?? 0) - prevTraffic) > 2 ||
+      (world.metrics.congestedStreets ?? 0) !== prevCongested;
+    mobilityCache.set(world, {
+      sig,
+      settling: structuralChange && trafficShifted,
+    });
+  }
+
   stepGrowth(world);
   stepEconomy(world, newMonth);
   stepMilestones(world);

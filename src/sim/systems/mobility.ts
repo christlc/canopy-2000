@@ -579,7 +579,7 @@ function projectConservedHuffField(
   const { size, elevation } = world;
   const count = size * size;
   const out = new Float32Array(count);
-  const cellSize = size > 32 ? 4 : 3;
+  const cellSize = size <= 32 ? 3 : size <= 48 ? 4 : Math.max(5, Math.ceil(size / 13));
   const cellsPerRow = Math.ceil(size / cellSize);
 
   const buckets = new Map<number, { sources: number[]; weight: number }>();
@@ -955,7 +955,8 @@ function sampleCommuteCorridors(world: WorldState): CommuteCorridor[] {
     if (tiles[i].network !== 'tram_avenue' || tramVisited[i] || tiles[i].flooded) continue;
     const path: number[] = [];
     let cur = i;
-    while (cur >= 0 && path.length < 28) {
+    const maxTramLen = Math.max(28, Math.floor(size * 0.75));
+    while (cur >= 0 && path.length < maxTramLen) {
       tramVisited[cur] = 1;
       path.push(cur);
       const { x, y } = coordsOf(cur, size);
@@ -1719,12 +1720,15 @@ export function stepMobility(world: WorldState): void {
   // time-weighted routes with the updated congestion so parallel bridges & bypasses share load evenly!
   if (completeStreets.length > 0 && carTrips.length > 0) {
     const routeCarPass = (trafficSnapshot: Float32Array, share: number, targetBuf: Float32Array) => {
+      const roadMaxMin = Math.max(48, Math.round(size * 0.9));
+      const roadSecMin = Math.max(44, Math.round(size * 0.82));
+      const maxRouteSteps = Math.max(36, size);
       const roadJobGraph =
-        jobSources.length > 0 ? computeRoadTimeGraph(world, jobSources, trafficSnapshot, 48) : null;
+        jobSources.length > 0 ? computeRoadTimeGraph(world, jobSources, trafficSnapshot, roadMaxMin) : null;
       const roadShopGraph =
-        shopSources.length > 0 ? computeRoadTimeGraph(world, shopSources, trafficSnapshot, 44) : null;
+        shopSources.length > 0 ? computeRoadTimeGraph(world, shopSources, trafficSnapshot, roadSecMin) : null;
       const roadResGraph =
-        resSources.length > 0 ? computeRoadTimeGraph(world, resSources, trafficSnapshot, 44) : null;
+        resSources.length > 0 ? computeRoadTimeGraph(world, resSources, trafficSnapshot, roadSecMin) : null;
 
       for (const trip of carTrips) {
         const { idx: i, zone, x, y, cars, flow } = trip;
@@ -1742,7 +1746,7 @@ export function stepMobility(world: WorldState): void {
         if (parentMap) {
           let cur = parentMap[i];
           let steps = 0;
-          while (cur !== -1 && steps < 36) {
+          while (cur !== -1 && steps < maxRouteSteps) {
             const ct = tiles[cur];
             if (ct.network === 'complete_street' || ct.sharedStreet) {
               targetBuf[cur] += flow * share;

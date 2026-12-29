@@ -231,10 +231,10 @@ export class HeadlessSession {
 
   public static fromPreset(
     preset: MapPresetId = 'demo_city',
-    options?: PresetOptions & { seed?: number; size?: 32 | 48 }
+    options?: PresetOptions & { seed?: number; size?: 32 | 48 | 64 }
   ): HeadlessSession {
     const seed = options?.seed ?? 2042;
-    const size = options?.size ?? 32;
+    const size = options?.size ?? (preset === 'demo_city' ? 32 : 64);
     const world = createWorldFromPreset(preset, seed, size, {
       allParcelsOpen: options?.allParcelsOpen,
       sandboxMode: options?.sandboxMode,

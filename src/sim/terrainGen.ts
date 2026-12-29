@@ -408,7 +408,7 @@ export function createWorldFromPreset(
   // Place starter Wind Turbine + Grid Battery on a visible elevated terrace inside the central owned parcel
   const cx = Math.floor(effectiveSize / 2);
   const cy = Math.floor(effectiveSize / 2);
-  const searchRadius = effectiveSize >= 48 ? 7 : 9;
+  const searchRadius = effectiveSize >= 64 ? 10 : effectiveSize >= 48 ? 7 : 9;
   let bestIdx = -1;
   let bestScore = -Infinity;
   for (let y = 3; y < effectiveSize - 3; y++) {

@@ -464,7 +464,9 @@ export function MayorDeskOverlay({ onStopFollow, onCycleFollow }: MayorDeskOverl
               <Expand size={15} color="#0d9488" />
               <div>
                 <div className="desk-eyebrow">City Expansion Charter</div>
-                <div className="desk-title">Unlock {sectorLabel} (16×16)</div>
+                <div className="desk-title">
+                  Unlock {sectorLabel} ({Math.round(world.size / 3)}×{Math.round(world.size / 3)})
+                </div>
               </div>
             </div>
             <button className="icon-btn" onClick={() => setPendingParcelBuy(null)} title="Close (Esc)" aria-label="Close expansion charter">
@@ -472,7 +474,7 @@ export function MayorDeskOverlay({ onStopFollow, onCycleFollow }: MayorDeskOverl
             </button>
           </div>
           <p className="desk-body">
-            Annex this highlighted 16×16 forested sector to expand zones, transit corridors, and regional border links.
+            Annex this highlighted {Math.round(world.size / 3)}×{Math.round(world.size / 3)} forested sector to expand zones, transit corridors, and regional border links.
           </p>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 }}>
             <span className="mono" style={{ fontWeight: 700, fontSize: 12.5, color: canAffordParcel ? '#0f766e' : '#dc2626' }}>
