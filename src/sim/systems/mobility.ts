@@ -5,6 +5,7 @@ import {
   type CommuteCorridor,
   type CommuteMode,
   type CommuteRoute,
+  type InfraType,
   type RouteQueryResult,
   type WorldState,
 } from '../types';
@@ -69,9 +70,131 @@ export function isPassableNetwork(world: WorldState, idx: number): boolean {
   );
 }
 
+const INTERCHANGE_INFRA = new Set<InfraType>([
+  'bus_stop',
+  'tram_stop',
+  'metro_station',
+  'ferry_pier',
+  'grand_mobility_hub',
+  'bike_hub',
+]);
+
+function noSheerCliffBetween(world: WorldState, idxA: number, idxB: number): boolean {
+  const eA = world.elevation[idxA];
+  const eB = world.elevation[idxB];
+  return !(eA > 0 && eB > 0 && Math.abs(eA - eB) >= 2);
+}
+
+function isInterchangeMidPassable(world: WorldState, midIdx: number): boolean {
+  const mt = world.tiles[midIdx];
+  return (
+    !mt.flooded &&
+    (isPassableNetwork(world, midIdx) ||
+      mt.infra === 'grand_mobility_hub' ||
+      mt.infra === 'bus_stop' ||
+      mt.infra === 'tram_stop')
+  );
+}
+
 /**
- * Checks whether a tile has a last-mile bike hub adjacent (within 2 tiles) to boost
- * station catchment radius along connected bikeways.
+ * Checks whether two tiles within Manhattan distance <= 2 have a valid pedestrian/transit
+ * interchange connection (no sheer 2+ terrace cliff; at distance 2, at least one intermediate
+ * tile must be a passable street, plaza, bikeway, tramway, park, or station—blocking ghost
+ * interchanges across open water or unbridged gaps).
+ */
+export function isInterchangeLinkPassable(
+  world: WorldState,
+  xA: number,
+  yA: number,
+  xB: number,
+  yB: number
+): boolean {
+  const { size } = world;
+  const dx = xB - xA;
+  const dy = yB - yA;
+  const dist = Math.abs(dx) + Math.abs(dy);
+  if (dist < 1 || dist > 2) return false;
+  const idxA = idxOf(xA, yA, size);
+  const idxB = idxOf(xB, yB, size);
+  if (dist === 1) {
+    return noSheerCliffBetween(world, idxA, idxB);
+  }
+  const mids: Array<[number, number]> =
+    dx === 0
+      ? [[xA, yA + dy / 2]]
+      : dy === 0
+        ? [[xA + dx / 2, yA]]
+        : [
+            [xA + dx, yA],
+            [xA, yA + dy],
+          ];
+  for (const [mx, my] of mids) {
+    if (!inBounds(mx, my, size)) continue;
+    const mIdx = idxOf(mx, my, size);
+    if (
+      isInterchangeMidPassable(world, mIdx) &&
+      noSheerCliffBetween(world, idxA, mIdx) &&
+      noSheerCliffBetween(world, mIdx, idxB)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export interface InterchangePartner {
+  idx: number;
+  x: number;
+  y: number;
+  infra: Exclude<InfraType, 'none'>;
+  dist: 1 | 2;
+}
+
+/**
+ * Returns all distinct-mode operational transit stations / hubs linked to tile `idx`
+ * within Manhattan distance <= 2 across a passable link (mutually symmetric across
+ * Bus, Tram, Metro, Ferry, Bike Hub, and Grand Mobility Hub).
+ */
+export function getStationInterchangePartners(
+  world: WorldState,
+  idx: number
+): InterchangePartner[] {
+  const { size, tiles } = world;
+  if (idx < 0 || idx >= tiles.length) return [];
+  const t = tiles[idx];
+  if (!INTERCHANGE_INFRA.has(t.infra) || t.flooded || !t.powered) return [];
+  const { x, y } = coordsOf(idx, size);
+  const partners: InterchangePartner[] = [];
+  for (let dy = -2; dy <= 2; dy++) {
+    for (let dx = -2; dx <= 2; dx++) {
+      const dist = Math.abs(dx) + Math.abs(dy);
+      if (dist < 1 || dist > 2) continue;
+      const nx = x + dx;
+      const ny = y + dy;
+      if (!inBounds(nx, ny, size)) continue;
+      const nIdx = idxOf(nx, ny, size);
+      const nt = tiles[nIdx];
+      if (
+        nt.infra === 'none' ||
+        nt.infra === t.infra ||
+        !INTERCHANGE_INFRA.has(nt.infra) ||
+        nt.flooded ||
+        !nt.powered
+      ) {
+        continue;
+      }
+      if (isInterchangeLinkPassable(world, x, y, nx, ny)) {
+        partners.push({ idx: nIdx, x: nx, y: ny, infra: nt.infra, dist: dist as 1 | 2 });
+      }
+    }
+  }
+  partners.sort((a, b) => a.dist - b.dist || a.idx - b.idx);
+  return partners;
+}
+
+/**
+ * Checks whether a tile has a powered last-mile bike hub linked within Manhattan distance <= 2
+ * across a passable corridor to boost station catchment radius along connected bikeways.
  */
 function findBoostedTransitTiles(world: WorldState): Uint8Array {
   const { size, tiles } = world;
@@ -79,7 +202,7 @@ function findBoostedTransitTiles(world: WorldState): Uint8Array {
   const bikeHubs: Array<{ x: number; y: number }> = [];
 
   for (let i = 0; i < size * size; i++) {
-    if (tiles[i].infra === 'bike_hub' && !tiles[i].flooded) {
+    if (tiles[i].infra === 'bike_hub' && tiles[i].powered && !tiles[i].flooded) {
       bikeHubs.push(coordsOf(i, size));
     }
   }
@@ -97,7 +220,7 @@ function findBoostedTransitTiles(world: WorldState): Uint8Array {
     ) {
       const { x, y } = coordsOf(i, size);
       for (const hub of bikeHubs) {
-        if (Math.abs(hub.x - x) + Math.abs(hub.y - y) <= 2) {
+        if (isInterchangeLinkPassable(world, x, y, hub.x, hub.y)) {
           // Mark tiles within 7 steps of this hub-boosted station as fast last-mile zone
           for (let dy = -7; dy <= 7; dy++) {
             for (let dx = -7; dx <= 7; dx++) {
@@ -1054,10 +1177,16 @@ function computeFreightGraph(
       nearBikeHub[i] = 1;
       const hx = i % size;
       const hy = Math.floor(i / size);
-      for (const [dx, dy] of CARDINAL_DIRS) {
-        const nx = hx + dx;
-        const ny = hy + dy;
-        if (inBounds(nx, ny, size)) nearBikeHub[idxOf(nx, ny, size)] = 1;
+      for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          const d = Math.abs(dx) + Math.abs(dy);
+          if (d < 1 || d > 2) continue;
+          const nx = hx + dx;
+          const ny = hy + dy;
+          if (inBounds(nx, ny, size) && isInterchangeLinkPassable(world, hx, hy, nx, ny)) {
+            nearBikeHub[idxOf(nx, ny, size)] = 1;
+          }
+        }
       }
     }
   }
@@ -2026,8 +2155,6 @@ export function stepMobility(world: WorldState): void {
 
   for (let i = 0; i < count; i++) {
     const t = tiles[i];
-    const x = i % size;
-    const y = Math.floor(i / size);
 
     if (t.network === 'complete_street' || t.sharedStreet) {
       completeStreets.push(i);
@@ -2042,20 +2169,7 @@ export function stepMobility(world: WorldState): void {
       !t.flooded &&
       t.powered
     ) {
-      let hasInterchange = false;
-      for (const [dx, dy] of CARDINAL_DIRS) {
-        if (!inBounds(x + dx, y + dy, size)) continue;
-        const ni = tiles[idxOf(x + dx, y + dy, size)].infra;
-        if (
-          (t.infra === 'tram_stop' && (ni === 'metro_station' || ni === 'bike_hub' || ni === 'ferry_pier' || ni === 'grand_mobility_hub')) ||
-          (t.infra === 'metro_station' && (ni === 'tram_stop' || ni === 'bike_hub' || ni === 'ferry_pier' || ni === 'grand_mobility_hub')) ||
-          (t.infra === 'ferry_pier' && (ni === 'tram_stop' || ni === 'bike_hub' || ni === 'bus_stop')) ||
-          (t.infra === 'bus_stop' && (ni === 'bike_hub' || ni === 'tram_stop' || ni === 'metro_station'))
-        ) {
-          hasInterchange = true;
-          break;
-        }
-      }
+      const hasInterchange = getStationInterchangePartners(world, i).length > 0;
       const baseCap =
         t.infra === 'grand_mobility_hub'
           ? 1200

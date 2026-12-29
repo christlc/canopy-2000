@@ -71,6 +71,7 @@ export function TileInspector() {
     stopCapacity,
     routeQuery,
     busCorridorActive,
+    interchangePartners,
     civicInfo,
     energyInfo,
     jobClassBreakdown,
@@ -708,6 +709,51 @@ export function TileInspector() {
                 background: stopLoadPct >= 100 ? '#dc2626' : stopLoadPct >= 75 ? '#d97706' : '#0d9488',
               }}
             />
+          </div>
+        </div>
+      )}
+
+      {interchangePartners.length > 0 && (
+        <div
+          id="interchange-hub-card"
+          style={{
+            background: 'rgba(13, 148, 136, 0.08)',
+            border: '1px solid rgba(13, 148, 136, 0.25)',
+            borderRadius: 8,
+            padding: '6px 8px',
+            marginBottom: 8,
+            fontSize: 11,
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+            <strong style={{ color: '#0f766e' }}>
+              {tile.infra === 'bike_hub' ? 'Active Bike Hub Link' : 'Interchange Hub (+130 cap)'}
+            </strong>
+            <span className="mono" style={{ fontSize: 10, color: '#0f766e' }}>
+              {tile.infra === 'bike_hub'
+                ? '7-tile catchment · 6-tile e-cargo'
+                : `${interchangePartners.length} linked`}
+            </span>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+            {interchangePartners.map((p) => (
+              <button
+                key={p.idx}
+                type="button"
+                onClick={() => state.selectTile({ x: p.x, y: p.y })}
+                style={{
+                  background: 'rgba(255,255,255,0.75)',
+                  border: '1px solid rgba(13, 148, 136, 0.3)',
+                  borderRadius: 5,
+                  padding: '2px 6px',
+                  fontSize: 10,
+                  color: '#0f766e',
+                  cursor: 'pointer',
+                }}
+              >
+                {TOOL_CATALOG[p.infra].shortName} ({p.x},{p.y})
+              </button>
+            ))}
           </div>
         </div>
       )}

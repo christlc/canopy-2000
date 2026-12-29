@@ -794,7 +794,7 @@ export const TOOL_CATALOG: Record<Exclude<ToolId, 'none'>, ToolSpec> = {
     permeability: 0.5,
     retentionCap: 0.2,
     effectRadius: 6,
-    description: 'Solar bike-share & e-cargo micro-depot. Boosts adjacent station catchment (+130 cap) and extends e-cargo bike/plaza freight to 6 tiles!',
+    description: 'Solar bike-share & e-cargo micro-depot. Boosts transit stations within 2 tiles (+130 cap & faster cycling) and extends e-cargo bike/plaza freight to 6 tiles!',
     accentColor: '#10b981',
   },
 

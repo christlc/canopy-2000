@@ -10,6 +10,7 @@ import { refreshDerivedSystems, stepSimulation } from '../engine';
 import {
   computeFreightTimeGraph,
   computeMultimodalTimes,
+  getStationInterchangePartners,
   getTileJobClassBreakdown,
   inspectCivicTile,
   isTileOnBusCorridor,
@@ -990,5 +991,100 @@ describe('Economy & Fiscal Corner Cases', () => {
     const deadEndQ = queryTileRoutes(w, deadEndIdx);
     expect(deadEndQ.routes.length).toBe(0);
   });
+
+  it('supports symmetric Manhattan distance <= 2 interchanges across passable links while blocking water/cliff ghost interchanges and unpowered partners', () => {
+    const w = makeFlatWorld(28, 1205, true);
+    w.metrics.transitFunding = 100;
+
+    // 1. Across-the-street (dist = 2 straight) Metro (5,4) <-> Plaza (5,5) <-> Tram Stop (5,6)
+    applyToolToTile(w, 5, 4, 'metro_station', { free: true });
+    applyToolToTile(w, 5, 5, 'pedestrian_plaza', { free: true });
+    applyToolToTile(w, 5, 6, 'tram_avenue', { free: true });
+    applyToolToTile(w, 5, 6, 'tram_stop', { free: true });
+
+    // 2. Diagonal corner (dist = 2 diagonal) Bike Hub (11,3) <-> Street corner (10,3)/(11,4) <-> Bus Stop (10,4)
+    applyToolToTile(w, 10, 4, 'complete_street', { free: true });
+    applyToolToTile(w, 11, 4, 'complete_street', { free: true });
+    applyToolToTile(w, 10, 4, 'bus_stop', { free: true });
+    applyToolToTile(w, 11, 3, 'bike_hub', { free: true });
+
+    // 3. Waterfront hub (dist = 2 straight): Ferry Pier on shore water (16,4) <-> Street (16,5) <-> Metro (16,6)
+    w.elevation[idxOf(16, 4, 28)] = 0;
+    w.elevation[idxOf(16, 5, 28)] = 1;
+    w.elevation[idxOf(16, 6, 28)] = 1;
+    applyToolToTile(w, 16, 4, 'ferry_pier', { free: true });
+    applyToolToTile(w, 16, 5, 'complete_street', { free: true });
+    applyToolToTile(w, 16, 6, 'metro_station', { free: true });
+
+    // 4. Ghost interchange across open water (dist = 2): Ferry Pier (22,4) <- open water (22,5) -> Bus Stop (22,6)
+    w.elevation[idxOf(22, 4, 28)] = 0;
+    w.elevation[idxOf(22, 5, 28)] = 0;
+    w.elevation[idxOf(22, 6, 28)] = 1;
+    applyToolToTile(w, 22, 4, 'ferry_pier', { free: true });
+    applyToolToTile(w, 22, 6, 'complete_street', { free: true });
+    applyToolToTile(w, 22, 6, 'bus_stop', { free: true });
+
+    // 5. Same-mode pair at dist = 1 (two Bus Stops at (4,14) and (5,14)) must NOT trigger interchange
+    applyToolToTile(w, 4, 14, 'complete_street', { free: true });
+    applyToolToTile(w, 5, 14, 'complete_street', { free: true });
+    applyToolToTile(w, 4, 14, 'bus_stop', { free: true });
+    applyToolToTile(w, 5, 14, 'bus_stop', { free: true });
+
+    // 6. Sheer cliff (Δelev >= 2) at dist = 1 blocks interchange between Tram (10,14, elev 1) and Metro (11,14, elev 3)
+    w.elevation[idxOf(10, 14, 28)] = 1;
+    w.elevation[idxOf(11, 14, 28)] = 3;
+    applyToolToTile(w, 10, 14, 'tram_avenue', { free: true });
+    applyToolToTile(w, 10, 14, 'tram_stop', { free: true });
+    applyToolToTile(w, 11, 14, 'metro_station', { free: true });
+
+    refreshDerivedSystems(w, false);
+
+    // Across-the-street Metro <-> Tram mutually receive +130
+    expect(getStationInterchangePartners(w, idxOf(5, 4, 28)).map((p) => p.infra)).toContain('tram_stop');
+    expect(getStationInterchangePartners(w, idxOf(5, 6, 28)).map((p) => p.infra)).toContain('metro_station');
+    expect(w.stopCapacity[idxOf(5, 4, 28)]).toBe(780 + 130);
+    expect(w.stopCapacity[idxOf(5, 6, 28)]).toBe(360 + 130);
+
+    // Diagonal corner Bike Hub <-> Bus Stop links mutually and grants +130
+    expect(getStationInterchangePartners(w, idxOf(10, 4, 28)).map((p) => p.infra)).toContain('bike_hub');
+    expect(getStationInterchangePartners(w, idxOf(11, 3, 28)).map((p) => p.infra)).toContain('bus_stop');
+    expect(w.stopCapacity[idxOf(10, 4, 28)]).toBe(190 + 130);
+
+    // Waterfront Ferry Pier <-> Metro mutually receive +130 (previously asymmetric!)
+    expect(w.stopCapacity[idxOf(16, 4, 28)]).toBe(320 + 130);
+    expect(w.stopCapacity[idxOf(16, 6, 28)]).toBe(780 + 130);
+
+    // Open-water ghost interchange is BLOCKED
+    expect(getStationInterchangePartners(w, idxOf(22, 4, 28))).toEqual([]);
+    expect(getStationInterchangePartners(w, idxOf(22, 6, 28))).toEqual([]);
+    expect(w.stopCapacity[idxOf(22, 4, 28)]).toBe(320);
+    expect(w.stopCapacity[idxOf(22, 6, 28)]).toBe(190);
+
+    // Same-mode Bus Stops do NOT trigger interchange
+    expect(w.stopCapacity[idxOf(4, 14, 28)]).toBe(190);
+    expect(w.stopCapacity[idxOf(5, 14, 28)]).toBe(190);
+
+    // Sheer cliff blocks interchange
+    expect(getStationInterchangePartners(w, idxOf(10, 14, 28))).toEqual([]);
+    expect(w.stopCapacity[idxOf(10, 14, 28)]).toBe(360);
+    expect(w.stopCapacity[idxOf(11, 14, 28)]).toBe(780);
+
+    // Unpowered partner revokes interchange bonus
+    w.tiles[idxOf(11, 3, 28)].powered = false;
+    stepMobility(w);
+    expect(getStationInterchangePartners(w, idxOf(10, 4, 28))).toEqual([]);
+    expect(w.stopCapacity[idxOf(10, 4, 28)]).toBe(190);
+
+    // Distance-2 diagonal Bike Hub extends e-cargo last-mile reach from 4 -> 6 tiles across a passable street corner
+    const ec = makeFlatWorld(24, 1206, true);
+    applyToolToTile(ec, 4, 10, 'complete_street', { free: true });
+    for (let x = 5; x <= 11; x++) applyToolToTile(ec, x, 10, 'bike_greenway', { free: true });
+    const zeroTraffic = new Float32Array(24 * 24);
+    expect(computeFreightTimeGraph(ec, [idxOf(4, 10, 24)], zeroTraffic, 34)[idxOf(10, 10, 24)]).toBe(Infinity);
+    // Place Bike Hub at (5, 9) -> Manhattan dist 2 diagonal from street (4,10) via bikeway (5,10)
+    applyToolToTile(ec, 5, 9, 'bike_hub', { free: true });
+    expect(Number.isFinite(computeFreightTimeGraph(ec, [idxOf(4, 10, 24)], zeroTraffic, 34)[idxOf(10, 10, 24)])).toBe(true);
+  });
 });
+
 
