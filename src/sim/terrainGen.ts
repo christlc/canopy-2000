@@ -21,13 +21,13 @@ function generateTerracedElevation(
       const n = n1 * 0.72 + n2 * 0.28;
 
       if (preset === 'river_delta') {
-        // Winding diagonal river cutting across a valley with terraced ridges on NW and SE
-        const riverCenter = 0.5 + Math.sin(nx * Math.PI * 2.1 + 0.5) * 0.14;
+        // Winding diagonal river cutting across a valley with a generous buildable south bank inside the starting parcel
+        const riverCenter = 0.43 + Math.sin(nx * Math.PI * 2.1 + 0.5) * 0.12;
         const distRiver = Math.abs(ny - riverCenter);
-        if (distRiver < 0.085) {
+        if (distRiver < 0.055) {
           elevation[idx] = 0;
         } else {
-          const ridge = Math.pow(Math.min(1, (distRiver - 0.085) / 0.38), 1.15);
+          const ridge = Math.pow(Math.min(1, (distRiver - 0.055) / 0.4), 1.15);
           const h = ridge * 3.1 + n * 1.65;
           elevation[idx] = Math.max(1, Math.min(4, Math.floor(h) + 1));
         }
@@ -356,6 +356,10 @@ export function createWorldFromPreset(
         // Outer green residential & western/northern/Makers-edge terraces keep affordable § working-class housing
         if (x <= 12 || y <= 13 || x >= 20) {
           t.wealth = 1;
+          // Protect Veridia Bay's historic western & Makers-edge co-op cottages with Affordable (§) Covenants
+          if (x <= 7 || (x >= 20 && y <= 13)) {
+            t.affordableLock = true;
+          }
         } else {
           t.wealth = 2;
         }

@@ -88,12 +88,17 @@ export function CivicDrawer() {
   const m = world.metrics;
   const ledger = m.budgetLedger;
   const wp = m.wealthPop ?? { low: 0, mid: 0, high: 0 };
+  const wj = m.wealthJobs ?? { low: 0, mid: 0, high: 0 };
   const wd = m.wealthDemand ?? { low: 65, mid: 55, high: 30 };
   const wt = m.wealthTaxRates ?? { low: 8, mid: 8, high: 9 };
   const wpTotal = Math.max(1, wp.low + wp.mid + wp.high);
   const lowPct = Math.round((wp.low / wpTotal) * 100);
   const midPct = Math.round((wp.mid / wpTotal) * 100);
   const highPct = Math.max(0, 100 - lowPct - midPct);
+  const wjTotal = wj.low + wj.mid + wj.high;
+  const jLowPct = wjTotal > 0 ? Math.round((wj.low / wjTotal) * 100) : 0;
+  const jMidPct = wjTotal > 0 ? Math.round((wj.mid / wjTotal) * 100) : 0;
+  const jHighPct = wjTotal > 0 ? Math.max(0, 100 - jLowPct - jMidPct) : 0;
 
   // Compute busiest transit hub & worst congested street for quick-jump overview
   let busiestStopIdx = -1;
@@ -240,23 +245,45 @@ export function CivicDrawer() {
                   Afford {m.affordabilityScore ?? 82}/100 · Rent {m.rentPressure ?? 25}
                 </span>
               </div>
-              <div className="wealth-share-bar" title={`§ ${lowPct}% · §§ ${midPct}% · §§§ ${highPct}%`}>
+              <div style={{ fontSize: 9.5, fontWeight: 700, color: 'var(--ink-muted)', marginBottom: 2 }}>
+                Residents (§ {lowPct}% · §§ {midPct}% · §§§ {highPct}%)
+              </div>
+              <div className="wealth-share-bar" title={`Residents: § ${lowPct}% · §§ ${midPct}% · §§§ ${highPct}%`}>
                 <div style={{ width: `${lowPct}%`, background: '#f59e0b' }} />
                 <div style={{ width: `${midPct}%`, background: '#14b8a6' }} />
                 <div style={{ width: `${highPct}%`, background: '#6366f1' }} />
               </div>
+              {wjTotal > 0 && (
+                <>
+                  <div style={{ fontSize: 9.5, fontWeight: 700, color: 'var(--ink-muted)', marginTop: 4, marginBottom: 2 }}>
+                    Jobs (§ {jLowPct}% · §§ {jMidPct}% · §§§ {jHighPct}%)
+                  </div>
+                  <div
+                    id="pulse-jobs-class-bar"
+                    className="wealth-share-bar"
+                    title={`Jobs: § ${jLowPct}% · §§ ${jMidPct}% · §§§ ${jHighPct}%`}
+                  >
+                    <div style={{ width: `${jLowPct}%`, background: '#f59e0b' }} />
+                    <div style={{ width: `${jMidPct}%`, background: '#14b8a6' }} />
+                    <div style={{ width: `${jHighPct}%`, background: '#6366f1' }} />
+                  </div>
+                </>
+              )}
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 5, marginTop: 5 }}>
                 {(
                   [
-                    { key: 'low', sym: '§ Working', pop: wp.low, share: lowPct, dem: wd.low, color: '#d97706' },
-                    { key: 'mid', sym: '§§ Middle', pop: wp.mid, share: midPct, dem: wd.mid, color: '#0d9488' },
-                    { key: 'high', sym: '§§§ Affluent', pop: wp.high, share: highPct, dem: wd.high, color: '#4f46e5' },
+                    { key: 'low', sym: '§ Working', pop: wp.low, share: lowPct, jobs: wj.low, jShare: jLowPct, dem: wd.low, color: '#d97706' },
+                    { key: 'mid', sym: '§§ Middle', pop: wp.mid, share: midPct, jobs: wj.mid, jShare: jMidPct, dem: wd.mid, color: '#0d9488' },
+                    { key: 'high', sym: '§§§ Affluent', pop: wp.high, share: highPct, jobs: wj.high, jShare: jHighPct, dem: wd.high, color: '#4f46e5' },
                   ] as const
                 ).map((c) => (
                   <div key={c.key} style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
                     <span style={{ fontSize: 10, fontWeight: 700, color: c.color }}>{c.sym}</span>
                     <span className="mono" style={{ fontSize: 10.5, fontWeight: 700 }}>
-                      {c.pop.toLocaleString()} ({c.share}%)
+                      Pop {c.pop.toLocaleString()} ({c.share}%)
+                    </span>
+                    <span className="mono" style={{ fontSize: 10, color: 'var(--ink-secondary)' }}>
+                      Jobs {c.jobs.toLocaleString()} ({c.jShare}%)
                     </span>
                     <span className="mono" style={{ fontSize: 9.5, color: c.dem >= 0 ? 'var(--ink-secondary)' : '#dc2626' }}>
                       Dem {c.dem >= 0 ? `+${c.dem}` : c.dem}

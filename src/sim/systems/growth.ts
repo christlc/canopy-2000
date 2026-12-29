@@ -926,7 +926,7 @@ export function stepGrowth(world: WorldState): void {
         } else {
           const effLV = lv + rentPressure * 0.1 - friction * 0.24;
           if (
-            effLV >= 82 &&
+            effLV >= 85 &&
             schoolCov[i] === 1 &&
             comfort >= 0.55 &&
             (curWealth === 3 ? highDem > -20 : highDem > 5) &&
@@ -940,7 +940,7 @@ export function stepGrowth(world: WorldState): void {
           } else if (curWealth === 2 && ((t.distressTicks ?? 0) >= 6 || effLV < 40)) {
             targetWealth = 1;
           } else if (
-            effLV >= 56 &&
+            effLV >= 60 &&
             comfort >= 0.45 &&
             (curWealth >= 2 || midDem > -10) &&
             (t.distressTicks ?? 0) < 6
@@ -980,7 +980,8 @@ export function stepGrowth(world: WorldState): void {
       const upwardFrozen = isHousing && (Boolean(t.affordableLock) || Boolean(world.ordinances.rent_stabilization));
 
       if (targetWealth > curWealth && !upwardFrozen) {
-        let step = (2.4 + Math.max(0, lv - 50) * 0.06 + rentPressure * 0.025) * lotJitter;
+        let step = (1.5 + Math.max(0, lv - 52) * 0.045 + rentPressure * 0.015) * lotJitter;
+        if (isHousing && targetWealth === 3) step *= 0.6;
         if (isHousing && world.ordinances.community_land_trust) step *= 0.45;
         if (targetWealth === 3 && world.ordinances.luxury_levy) step *= 0.6;
         t.gentrifyProgress = Math.min(100, (t.gentrifyProgress ?? 0) + step);
@@ -990,7 +991,7 @@ export function stepGrowth(world: WorldState): void {
           t.dilapidated = false;
         }
         if (isHousing && !t.historical && !t.affordableLock) {
-          const threshold = curWealth === 1 ? 52 : 76;
+          const threshold = curWealth === 1 ? 56 : 80;
           const cltRiskMult = world.ordinances.community_land_trust ? 0.5 : 1.0;
           const rawRisk = (lv + rentPressure * 0.22 - threshold) * 2.2 + Math.max(0, t.gentrifyProgress ?? 0) * 0.45;
           gentrificationRisk[i] = Math.max(0, Math.min(100, Math.round(rawRisk * cltRiskMult)));
@@ -1013,7 +1014,13 @@ export function stepGrowth(world: WorldState): void {
     const finalWealth: WealthTier = getTileWealth(t);
     if (t.tier > 0) {
       if (t.dilapidated) {
-        blockers.push('Dilapidated — property values slipped (restore Land Value, remove § NIMBY clash, or add Parks)');
+        const distressCause =
+          (t.distressTicks ?? 0) >= 6 || !effectivePowered || t.flooded || world.tileTemp[i] >= 33.5;
+        blockers.push(
+          distressCause
+            ? 'Dilapidated — damaged by sustained power, flood, or heat distress (restore utilities & drainage to rehabilitate)'
+            : 'Dilapidated — property values slipped (restore Land Value, remove § NIMBY clash, or add Parks)'
+        );
       }
       if (finalWealth === 3 && friction >= 45) {
         blockers.push('Affluent block unhappy beside § / dilapidated neighbor — buffer with §§ Mixed-Use or Parks');

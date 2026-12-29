@@ -266,6 +266,7 @@ export interface CommuteRoute {
   toIdx: number;
   mode: CommuteMode;
   purpose?: 'commute' | 'shopper' | 'freight';
+  legs?: string[]; // sequential multi-leg transfer chain (e.g. ['Bike', 'Tram', 'Metro'])
   riders: number;
   minutes: number;
   path: number[]; // ordered tile indices from origin to destination
@@ -357,6 +358,7 @@ export interface CityMetrics {
   crowdedStops: number;
   busDelayPct?: number; // % of surface Bus Stops slowed by street gridlock
   avgStreetTraffic?: number; // average Complete Street traffic volume
+  parkRideTrips?: number; // suburban car commuters intercepted at edge Park & Ride transit hubs
   powerDemandMW: number;
   powerGenMW: number;
   solarGenMW: number;
@@ -691,7 +693,7 @@ export const TOOL_CATALOG: Record<Exclude<ToolId, 'none'>, ToolSpec> = {
     retentionCap: 0.35,
     effectRadius: 2,
     hotkey: 'B',
-    description: 'Tree-lined permeable cycling corridor. Fast, cool, flood-friendly, and extends transit reach.',
+    description: 'Tree-lined permeable cycling corridor. Fast, cool, extends transit reach, and supports 4-tile e-cargo last-mile freight bypasses.',
     accentColor: '#059669',
   },
   complete_street: {
@@ -721,7 +723,7 @@ export const TOOL_CATALOG: Record<Exclude<ToolId, 'none'>, ToolSpec> = {
     retentionCap: 0.3,
     effectRadius: 0,
     hotkey: 'T',
-    description: 'Lush vegetated tram corridor. High capacity, quiet, cools streets, unlocks Tier 3-4 growth.',
+    description: 'Lush vegetated tram corridor. High capacity, quiet, cools streets, carries jam-free cargo trams, unlocks Tier 3-4 growth.',
     accentColor: '#0d9488',
   },
   bus_stop: {
@@ -749,7 +751,7 @@ export const TOOL_CATALOG: Record<Exclude<ToolId, 'none'>, ToolSpec> = {
     permeability: 0.45,
     retentionCap: 0.2,
     effectRadius: 4,
-    description: 'Shaded boarding shelter placed directly on Tramways. Connects neighborhoods to rapid transit.',
+    description: 'Shaded boarding shelter on Tramways. Links rapid transit & intercepts suburban Park & Ride cars when adjacent to streets.',
     accentColor: '#0f766e',
   },
   metro_station: {
@@ -763,7 +765,7 @@ export const TOOL_CATALOG: Record<Exclude<ToolId, 'none'>, ToolSpec> = {
     permeability: 0.2,
     retentionCap: 0.05,
     effectRadius: 5,
-    description: 'Auto-links underground with all other Metro Stations. Avoid unbuffered low floodplains!',
+    description: 'Auto-links underground with all Metro Stations. Road-linked edge stations act as Park & Ride hubs relieving downtown jams!',
     accentColor: '#1d4ed8',
   },
   ferry_pier: {
@@ -777,7 +779,7 @@ export const TOOL_CATALOG: Record<Exclude<ToolId, 'none'>, ToolSpec> = {
     permeability: 0.75,
     retentionCap: 0.3,
     effectRadius: 5,
-    description: 'Clean water-taxi pier placed on shoreline water. Links bays & riverbanks without expensive bridges!',
+    description: 'Clean water-taxi & cargo barge pier on shoreline water. Links bays & Park & Ride commuters without expensive bridges!',
     accentColor: '#0369a1',
   },
   bike_hub: {
@@ -791,7 +793,7 @@ export const TOOL_CATALOG: Record<Exclude<ToolId, 'none'>, ToolSpec> = {
     permeability: 0.5,
     retentionCap: 0.2,
     effectRadius: 6,
-    description: 'Solar bike-share & parking pavilion. Adjacent to Tram/Metro/Ferry stops, doubles catchment radius!',
+    description: 'Solar bike-share & e-cargo micro-depot. Boosts adjacent station catchment (+130 cap) and extends e-cargo bike/plaza freight to 6 tiles!',
     accentColor: '#10b981',
   },
 
@@ -984,7 +986,7 @@ export const TOOL_CATALOG: Record<Exclude<ToolId, 'none'>, ToolSpec> = {
     permeability: 0.65,
     retentionCap: 0.6,
     effectRadius: 7,
-    description: 'Tier 1 Landmark (Pop ≥ 40): Civic centerpiece boosting Land Value +14 and neighborhood pride within 7 tiles.',
+    description: 'Tier 1 Landmark (Pop ≥ 80): Civic centerpiece boosting Land Value +14 and neighborhood pride within 7 tiles.',
     accentColor: '#b45309',
   },
   botanical_conservatory: {
@@ -998,7 +1000,7 @@ export const TOOL_CATALOG: Record<Exclude<ToolId, 'none'>, ToolSpec> = {
     permeability: 0.96,
     retentionCap: 4.5,
     effectRadius: 8,
-    description: 'Tier 2 Landmark (Pop ≥ 120): Glass biome dome providing powerful -3.8°C cooling & watershed absorption across 8 tiles.',
+    description: 'Tier 2 Landmark (Pop ≥ 250): Glass biome dome providing powerful -3.8°C cooling & watershed absorption across 8 tiles.',
     accentColor: '#059669',
   },
   grand_mobility_hub: {
@@ -1012,7 +1014,7 @@ export const TOOL_CATALOG: Record<Exclude<ToolId, 'none'>, ToolSpec> = {
     permeability: 0.45,
     retentionCap: 0.5,
     effectRadius: 9,
-    description: 'Tier 3 Landmark (Pop ≥ 400): Iconic transit concourse raising city-wide station capacity by +20% and transit speed.',
+    description: 'Tier 3 Landmark (Pop ≥ 650, 62% Green): Iconic transit concourse raising city-wide station capacity by +20% and transit speed.',
     accentColor: '#1d4ed8',
   },
   offshore_tidal_array: {
@@ -1026,7 +1028,7 @@ export const TOOL_CATALOG: Record<Exclude<ToolId, 'none'>, ToolSpec> = {
     permeability: 0.9,
     retentionCap: 1.0,
     effectRadius: 3,
-    description: 'Tier 4 Landmark (Pop ≥ 700): Coastal hydro-turbine array generating 120 MW of constant 24/7 clean baseload power.',
+    description: 'Tier 4 Landmark (Pop ≥ 1,200, 68 Resil): Coastal hydro-turbine array generating 120 MW of constant 24/7 clean baseload power.',
     accentColor: '#0284c7',
   },
 

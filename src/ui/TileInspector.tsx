@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Building2, Bus, Route, X, Zap } from 'lucide-react';
 import { TOOL_CATALOG, WEALTH_LABELS, ZONE_MAX_TIER, type CommuteMode, type InfraType } from '../sim/types';
+import { getParcelPrice, isTileInOwnedParcel, parcelCoordsOf } from '../sim/world';
 import { getSelectedTileEntity, useGameStore } from '../state/gameStore';
 
 const MODE_META: Record<CommuteMode, { label: string; color: string }> = {
@@ -71,6 +72,7 @@ export function TileInspector() {
     busCorridorActive,
     civicInfo,
     energyInfo,
+    jobClassBreakdown,
   } = info;
 
   let title = elevation === 0 ? 'Coastal Bay / River' : 'Natural Meadow Terrace';
@@ -174,6 +176,26 @@ export function TileInspector() {
         </button>
       </div>
 
+      {!isTileInOwnedParcel(state.world, x, y) && (() => {
+        const { px, py } = parcelCoordsOf(state.world, x, y);
+        const price = getParcelPrice(state.world);
+        return (
+          <div id="inspector-locked-parcel" className="route-query-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+            <span style={{ fontSize: 11, color: 'var(--ink-secondary)' }}>
+              Outside city charter boundary
+            </span>
+            <button
+              id="btn-insp-unlock-parcel"
+              className="action-btn primary"
+              style={{ padding: '4px 8px', fontSize: 10.5, whiteSpace: 'nowrap' }}
+              onClick={() => state.setPendingParcelBuy({ px, py })}
+            >
+              {price > 0 ? `Unlock (§${price.toLocaleString()})` : 'Unlock Sector'}
+            </button>
+          </div>
+        );
+      })()}
+
       {(canCovenant || canHistorical) && (
         <div className="inspector-quick-actions" id="inspector-quick-actions">
           {canCovenant && (
@@ -228,26 +250,32 @@ export function TileInspector() {
                 color: civicInfo.operational ? '#0f766e' : '#dc2626',
               }}
             >
-              {civicInfo.operational ? `Funding ${civicInfo.fundingPct}%` : 'Offline'}
+              {civicInfo.operational
+                ? civicInfo.reachMinutes > 0
+                  ? `Funding ${civicInfo.fundingPct}%`
+                  : `Aura r=${civicInfo.auraRadius ?? 7}`
+                : 'Offline'}
             </span>
           </div>
 
           <div className="inspector-grid" style={{ marginTop: 4, marginBottom: 5 }}>
-            <div className="stat-box">
-              <div className="stat-box-label">Blocks Served</div>
-              <div className="stat-box-val">
-                {civicInfo.servedBlocks}
+            <div className="stat-box" id="civic-users-served">
+              <div className="stat-box-label">Users Served</div>
+              <div className="stat-box-val" style={{ color: '#3730a3' }}>
+                {civicInfo.servedUsers.toLocaleString()}
                 <span className="stat-box-sub">
                   {civicInfo.servedPop.toLocaleString()} res · {civicInfo.servedJobs.toLocaleString()} jobs
                 </span>
               </div>
             </div>
             <div className="stat-box">
-              <div className="stat-box-label">Transit Reach</div>
+              <div className="stat-box-label">
+                {civicInfo.reachMinutes > 0 ? 'Transit Reach' : 'Aura Coverage'}
+              </div>
               <div className="stat-box-val">
-                {civicInfo.reachMinutes} min
+                {civicInfo.reachMinutes > 0 ? `${civicInfo.reachMinutes} min` : `r=${civicInfo.auraRadius ?? 7} tiles`}
                 <span className="stat-box-sub">
-                  City cov {civicInfo.cityCoveragePct}%
+                  {civicInfo.servedBlocks} blk · {civicInfo.servedCityUsersPct}% users
                 </span>
               </div>
             </div>
@@ -261,18 +289,57 @@ export function TileInspector() {
               </div>
             </div>
             <div className="stat-box">
-              <div className="stat-box-label">Network Link</div>
+              <div className="stat-box-label">
+                {civicInfo.reachMinutes > 0 ? 'Network Link' : 'City Coverage'}
+              </div>
               <div
                 className="stat-box-val"
-                style={{ color: civicInfo.networkConnected ? '#15803d' : '#d97706' }}
+                style={{
+                  color:
+                    civicInfo.reachMinutes > 0
+                      ? civicInfo.networkConnected
+                        ? '#15803d'
+                        : '#d97706'
+                      : '#0f766e',
+                }}
               >
-                {civicInfo.networkConnected ? 'Connected' : 'Walk-in Only'}
+                {civicInfo.reachMinutes > 0
+                  ? civicInfo.networkConnected
+                    ? 'Connected'
+                    : 'Walk-in Only'
+                  : `${civicInfo.cityCoveragePct}% blk`}
                 <span className="stat-box-sub">
-                  {civicInfo.networkConnected ? 'Transit & streets' : 'Link street/stop'}
+                  {civicInfo.reachMinutes > 0
+                    ? civicInfo.networkConnected
+                      ? `City cov ${civicInfo.cityCoveragePct}%`
+                      : 'Link street/stop'
+                    : 'Built blocks'}
                 </span>
               </div>
             </div>
           </div>
+
+          {civicInfo.servedPop > 0 && (
+            <div
+              id="civic-served-class-row"
+              className="mono"
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                fontSize: 10,
+                padding: '3px 6px',
+                marginBottom: 5,
+                borderRadius: 5,
+                background: 'rgba(79, 70, 229, 0.06)',
+                color: 'var(--ink-secondary)',
+              }}
+            >
+              <span style={{ fontWeight: 700, color: '#3730a3' }}>Served Res:</span>
+              <span style={{ color: '#b45309' }}>§ {civicInfo.servedUsersByClass.low.toLocaleString()}</span>
+              <span style={{ color: '#0f766e' }}>§§ {civicInfo.servedUsersByClass.mid.toLocaleString()}</span>
+              <span style={{ color: '#4338ca' }}>§§§ {civicInfo.servedUsersByClass.high.toLocaleString()}</span>
+            </div>
+          )}
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: 10.5, color: 'var(--ink-secondary)', lineHeight: 1.35 }}>
             {civicInfo.effects.map((line, i) => (
@@ -392,18 +459,37 @@ export function TileInspector() {
               style={{
                 fontSize: 10.5,
                 fontWeight: 700,
-                color: !busCorridorActive ? '#d97706' : streetTraffic >= 55 ? '#dc2626' : '#0f766e',
+                color:
+                  tile.flooded || !tile.powered
+                    ? '#dc2626'
+                    : !busCorridorActive
+                      ? '#d97706'
+                      : streetTraffic >= 55
+                        ? '#dc2626'
+                        : '#0f766e',
               }}
             >
-              {!busCorridorActive ? 'Needs 2nd Stop' : streetTraffic >= 55 ? 'Traffic Delay' : 'Line Active'}
+              {tile.flooded
+                ? 'Line Paused (Flooded)'
+                : !tile.powered
+                  ? 'Line Paused (No Power)'
+                  : !busCorridorActive
+                    ? 'Needs 2nd Stop'
+                    : streetTraffic >= 55
+                      ? 'Traffic Delay'
+                      : 'Line Active'}
             </span>
           </div>
           <div style={{ fontSize: 10.5, color: 'var(--ink-secondary)', lineHeight: 1.35 }}>
-            {!busCorridorActive
-              ? 'Place a 2nd Electric Bus Stop along this Complete Street to open a two-way bus corridor.'
-              : streetTraffic >= 55
-                ? `Street congestion (${Math.round(streetTraffic)} cars/hr) is slowing headways and trimming stop capacity.`
-                : 'Clear street corridor — buses run at full express speed (0.82 min/tile) and boost 15-min Civic reach.'}
+            {tile.flooded
+              ? 'Floodwater has suspended bus service at this stop — drain the street with Sponge Parks or Flood Pumps.'
+              : !tile.powered
+                ? 'No clean grid power reaching this Electric Bus Stop — restore power to resume line service.'
+                : !busCorridorActive
+                  ? 'Place a 2nd Electric Bus Stop along this Complete Street to open a two-way bus corridor.'
+                  : streetTraffic >= 55
+                    ? `Street congestion (${Math.round(streetTraffic)} cars/hr) is slowing headways and trimming stop capacity.`
+                    : 'Clear street corridor — buses run at full express speed (0.82 min/tile) and boost 15-min Civic reach.'}
           </div>
         </div>
       )}
@@ -439,6 +525,154 @@ export function TileInspector() {
               );
             })}
           </div>
+          {routeQuery.routes.length > 0 && (() => {
+            const worldSize = state.world.size;
+            const tiles = state.world.tiles;
+            const shortLabel = (tileIdx: number) => {
+              const t = tiles[tileIdx];
+              if (!t) return 'Tile';
+              if (t.zone === 'green_res') return 'Res';
+              if (t.zone === 'mixed_use') return 'Mix';
+              if (t.zone === 'commercial_hub') return 'Com';
+              if (t.zone === 'eco_industry') return 'Ind';
+              if (t.infra !== 'none') return TOOL_CATALOG[t.infra].shortName;
+              const tx = tileIdx % worldSize;
+              const ty = Math.floor(tileIdx / worldSize);
+              if (tx === 0 || ty === 0 || tx === worldSize - 1 || ty === worldSize - 1) return 'Border';
+              return 'Road';
+            };
+            const shownFlows = [...routeQuery.routes]
+              .sort((a, b) => (a.mode === 'car' ? -1 : b.mode === 'car' ? 1 : b.riders - a.riders))
+              .slice(0, 4);
+            return (
+              <div
+                id="route-flow-list"
+                style={{
+                  marginTop: 5,
+                  paddingTop: 5,
+                  borderTop: '1px solid rgba(15, 23, 42, 0.08)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 3,
+                  fontSize: 10,
+                }}
+              >
+                {shownFlows.map((r, idx) => {
+                  const fx = r.fromIdx % worldSize;
+                  const fy = Math.floor(r.fromIdx / worldSize);
+                  const tx = r.toIdx % worldSize;
+                  const ty = Math.floor(r.toIdx / worldSize);
+                  return (
+                    <div
+                      key={`${r.mode}-${r.fromIdx}-${r.toIdx}-${idx}`}
+                      className="mono"
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        flexWrap: 'wrap',
+                        color: 'var(--ink-secondary)',
+                      }}
+                    >
+                      <span
+                        style={{
+                          display: 'inline-block',
+                          width: 7,
+                          height: 7,
+                          borderRadius: '50%',
+                          background: MODE_META[r.mode].color,
+                          flexShrink: 0,
+                        }}
+                      />
+                      <span style={{ fontWeight: 700, color: MODE_META[r.mode].color }}>
+                        {MODE_META[r.mode].label} {r.riders}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => state.selectTile({ x: fx, y: fy })}
+                        title={`Inspect origin ${shortLabel(r.fromIdx)} (${fx}, ${fy})`}
+                        style={{
+                          background: 'rgba(15, 23, 42, 0.05)',
+                          border: '1px solid rgba(15, 23, 42, 0.1)',
+                          borderRadius: 4,
+                          padding: '0px 4px',
+                          fontSize: 9.5,
+                          color: 'var(--ink-primary)',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {shortLabel(r.fromIdx)} ({fx},{fy})
+                      </button>
+                      <span style={{ opacity: 0.6 }}>→</span>
+                      <button
+                        type="button"
+                        onClick={() => state.selectTile({ x: tx, y: ty })}
+                        title={`Inspect destination ${shortLabel(r.toIdx)} (${tx}, ${ty})`}
+                        style={{
+                          background: 'rgba(15, 23, 42, 0.05)',
+                          border: '1px solid rgba(15, 23, 42, 0.1)',
+                          borderRadius: 4,
+                          padding: '0px 4px',
+                          fontSize: 9.5,
+                          color: 'var(--ink-primary)',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {shortLabel(r.toIdx)} ({tx},{ty})
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
+          {(() => {
+            const chainCounts = new Map<string, number>();
+            for (const r of routeQuery.routes) {
+              if (r.legs && r.legs.length >= 2) {
+                const key = r.legs.join(' → ');
+                chainCounts.set(key, (chainCounts.get(key) ?? 0) + r.riders);
+              }
+            }
+            const topChains = Array.from(chainCounts.entries())
+              .sort((a, b) => b[1] - a[1])
+              .slice(0, 3);
+            if (topChains.length === 0) return null;
+            return (
+              <div
+                id="route-transfer-chains"
+                style={{
+                  marginTop: 6,
+                  paddingTop: 5,
+                  borderTop: '1px solid rgba(15, 23, 42, 0.08)',
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  gap: 4,
+                  fontSize: 10,
+                  color: 'var(--ink-secondary)',
+                }}
+              >
+                <span style={{ fontWeight: 700, color: 'var(--ink-muted)' }}>Transfers:</span>
+                {topChains.map(([chain, riders]) => (
+                  <span
+                    key={chain}
+                    className="mono"
+                    style={{
+                      background: 'rgba(13, 148, 136, 0.1)',
+                      color: '#0f766e',
+                      border: '1px solid rgba(13, 148, 136, 0.24)',
+                      borderRadius: 999,
+                      padding: '1px 6px',
+                      fontWeight: 600,
+                    }}
+                  >
+                    {chain} ({riders})
+                  </span>
+                ))}
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -529,10 +763,53 @@ export function TileInspector() {
         <div className="stat-box">
           <div className="stat-box-label">Pop / Jobs</div>
           <div className="stat-box-val">
-            {tile.population} / {tile.jobs}
+            {tile.population > 0 ? tile.population : tile.infra === 'eco_arcology' ? 360 : 0} /{' '}
+            {tile.jobs > 0 ? tile.jobs : tile.infra === 'eco_arcology' ? 220 : 0}
           </div>
         </div>
       </div>
+
+      {jobClassBreakdown && (
+        <div
+          id="tile-job-class-card"
+          className="stat-box"
+          style={{ display: 'flex', flexDirection: 'column', gap: 5 }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span className="stat-box-label">Jobs by Class</span>
+            <span className="mono" style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--ink-secondary)' }}>
+              {jobClassBreakdown.total.toLocaleString()} jobs
+            </span>
+          </div>
+          <div
+            className="wealth-share-bar"
+            title={`§ ${jobClassBreakdown.pctLow}% · §§ ${jobClassBreakdown.pctMid}% · §§§ ${jobClassBreakdown.pctHigh}%`}
+          >
+            <div style={{ width: `${jobClassBreakdown.pctLow}%`, background: '#f59e0b' }} />
+            <div style={{ width: `${jobClassBreakdown.pctMid}%`, background: '#14b8a6' }} />
+            <div style={{ width: `${jobClassBreakdown.pctHigh}%`, background: '#6366f1' }} />
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 4 }}>
+            {(
+              [
+                { label: '§ Work', count: jobClassBreakdown.low, pct: jobClassBreakdown.pctLow, color: '#b45309' },
+                { label: '§§ Mid', count: jobClassBreakdown.mid, pct: jobClassBreakdown.pctMid, color: '#0f766e' },
+                { label: '§§§ Affl', count: jobClassBreakdown.high, pct: jobClassBreakdown.pctHigh, color: '#4338ca' },
+              ] as const
+            ).map((cls) => (
+              <div key={cls.label} style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                <span style={{ fontSize: 9.5, fontWeight: 700, color: cls.color }}>{cls.label}</span>
+                <span className="mono" style={{ fontSize: 10.5, fontWeight: 700 }}>
+                  {cls.count.toLocaleString()}{' '}
+                  <span style={{ fontSize: 9.5, fontWeight: 500, color: 'var(--ink-muted)' }}>
+                    ({cls.pct}%)
+                  </span>
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="meter-row">
         <div className="meter-header">

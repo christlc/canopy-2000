@@ -1,0 +1,925 @@
+import { describe, expect, it } from 'vitest';
+import {
+  applyToolToTile,
+  createEmptyWorld,
+  idxOf,
+  isTileInOwnedParcel,
+} from '../world';
+import { createWorldFromPreset } from '../terrainGen';
+import { refreshDerivedSystems, stepSimulation } from '../engine';
+import {
+  computeFreightTimeGraph,
+  computeMultimodalTimes,
+  getTileJobClassBreakdown,
+  inspectCivicTile,
+  isTileOnBusCorridor,
+  queryTileRoutes,
+  stepMobility,
+} from '../systems/mobility';
+import { DILEMMA_CATALOG, resolveDilemma, stepDilemmas } from '../systems/dilemmas';
+import { stepGrowth } from '../systems/growth';
+import { issueGreenBond, repayGreenBond, stepEconomy } from '../systems/economy';
+import { DIFFICULTY_PROFILES, TOOL_CATALOG } from '../types';
+
+function makeFlatWorld(size: number = 22, seed: number = 1100, powered: boolean = true) {
+  const w = createEmptyWorld('coastal_bay', seed, size);
+  w.elevation.fill(2);
+  w.terraformMode = false;
+  if (powered) {
+    applyToolToTile(w, 1, 1, 'wind_turbine', { free: true });
+    applyToolToTile(w, 2, 1, 'battery_bank', { free: true });
+    w.metrics.batteryStoredMWh = 220;
+  }
+  return w;
+}
+
+describe('Traffic & Mobility Corner Cases', () => {
+  it('handles empty, bedroom-only, and job-only degenerate cities without NaN or conservation drift', () => {
+    // 1. Completely empty city (0 pop, 0 jobs, 0 streets, 0 transit)
+    const empty = makeFlatWorld(20, 1101, false);
+    refreshDerivedSystems(empty, false);
+    expect(Number.isFinite(empty.metrics.avgStreetTraffic)).toBe(true);
+    expect(empty.metrics.avgStreetTraffic).toBe(0);
+    expect(empty.metrics.congestedStreets).toBe(0);
+    expect(empty.metrics.crowdedStops).toBe(0);
+    expect(empty.metrics.parkRideTrips).toBe(0);
+    expect(
+      empty.metrics.walkPct +
+        empty.metrics.bikePct +
+        empty.metrics.transitPct +
+        empty.metrics.carPct
+    ).toBe(100);
+    expect(empty.metrics.budgetLedger!.greenGrant).toBe(0);
+    expect(empty.metrics.netCashflow).toBe(
+      empty.metrics.monthlyIncome - empty.metrics.monthlyUpkeep
+    );
+
+    // 2. Bedroom-only city (population > 0, jobs === 0)
+    const bedroom = makeFlatWorld(20, 1102, true);
+    for (let x = 5; x <= 12; x++) applyToolToTile(bedroom, x, 10, 'complete_street', { free: true });
+    for (let x = 5; x <= 10; x++) {
+      applyToolToTile(bedroom, x, 9, 'green_res', { free: true });
+      const idx = idxOf(x, 9, 20);
+      bedroom.tiles[idx].tier = 2;
+      bedroom.tiles[idx].population = 34;
+      bedroom.tiles[idx].jobs = 0;
+    }
+    refreshDerivedSystems(bedroom, false);
+    expect(
+      bedroom.metrics.walkPct +
+        bedroom.metrics.bikePct +
+        bedroom.metrics.transitPct +
+        bedroom.metrics.carPct
+    ).toBe(100);
+    for (let i = 0; i < bedroom.tiles.length; i++) {
+      expect(Number.isFinite(bedroom.reachableShoppers[i])).toBe(true);
+      expect(Number.isFinite(bedroom.reachableJobs[i])).toBe(true);
+      expect(Number.isFinite(bedroom.streetTraffic[i])).toBe(true);
+    }
+
+    // 3. Job-only ghost town (population === 0, jobs > 0)
+    const ghost = makeFlatWorld(20, 1103, true);
+    for (let x = 5; x <= 12; x++) applyToolToTile(ghost, x, 10, 'complete_street', { free: true });
+    for (let x = 5; x <= 10; x++) {
+      applyToolToTile(ghost, x, 9, 'eco_industry', { free: true });
+      const idx = idxOf(x, 9, 20);
+      ghost.tiles[idx].tier = 2;
+      ghost.tiles[idx].population = 0;
+      ghost.tiles[idx].jobs = 40;
+    }
+    refreshDerivedSystems(ghost, false);
+    expect(
+      ghost.metrics.walkPct +
+        ghost.metrics.bikePct +
+        ghost.metrics.transitPct +
+        ghost.metrics.carPct
+    ).toBe(100);
+    let totalGhostShoppers = 0;
+    for (let i = 0; i < ghost.tiles.length; i++) totalGhostShoppers += ghost.reachableShoppers[i];
+    expect(totalGhostShoppers).toBe(0);
+  });
+
+  it('shuts down unpowered transit stops (0 capacity, 0 ridership, 0 ferry boardings) and suspends flooded tiles cleanly', () => {
+    const w = makeFlatWorld(22, 1104, false); // NO power plants at all!
+    // Create bay along bottom edge for paired Ferry Piers
+    for (let y = 17; y < 22; y++) {
+      for (let x = 0; x < 22; x++) w.elevation[idxOf(x, y, 22)] = 0;
+    }
+
+    for (let x = 4; x <= 16; x++) {
+      applyToolToTile(w, x, 10, 'complete_street', { free: true });
+      applyToolToTile(w, x, 12, 'tram_avenue', { free: true });
+    }
+    applyToolToTile(w, 6, 10, 'bus_stop', { free: true });
+    applyToolToTile(w, 14, 10, 'bus_stop', { free: true });
+    applyToolToTile(w, 6, 12, 'tram_stop', { free: true });
+    applyToolToTile(w, 14, 12, 'tram_stop', { free: true });
+    applyToolToTile(w, 10, 8, 'metro_station', { free: true });
+    applyToolToTile(w, 10, 14, 'grand_mobility_hub', { free: true });
+    applyToolToTile(w, 6, 17, 'ferry_pier', { free: true });
+    applyToolToTile(w, 14, 17, 'ferry_pier', { free: true });
+
+    // Add residents & jobs near stops
+    for (let x = 5; x <= 9; x++) {
+      applyToolToTile(w, x, 9, 'green_res', { free: true });
+      w.tiles[idxOf(x, 9, 22)].tier = 3;
+      w.tiles[idxOf(x, 9, 22)].population = 64;
+    }
+    for (let x = 12; x <= 15; x++) {
+      applyToolToTile(w, x, 9, 'commercial_hub', { free: true });
+      w.tiles[idxOf(x, 9, 22)].tier = 3;
+      w.tiles[idxOf(x, 9, 22)].jobs = 92;
+      w.tiles[idxOf(x, 9, 22)].population = 10;
+    }
+
+    refreshDerivedSystems(w, false);
+
+    // Under severe unpowered brownout, every stop that lost power MUST have 0 capacity & 0 ridership
+    expect(w.metrics.brownoutRatio).toBeGreaterThan(0.8);
+    const stopCoords = [
+      [6, 10],
+      [14, 10],
+      [6, 12],
+      [14, 12],
+      [10, 8],
+      [10, 14],
+      [6, 17],
+      [14, 17],
+    ];
+    let unpoweredCount = 0;
+    for (const [x, y] of stopCoords) {
+      const idx = idxOf(x, y, 22);
+      if (!w.tiles[idx].powered) {
+        unpoweredCount++;
+        expect(w.stopCapacity[idx]).toBe(0);
+        expect(w.stopRidership[idx]).toBe(0);
+      }
+    }
+    expect(unpoweredCount).toBeGreaterThanOrEqual(5);
+
+    // Total blackout (all stops explicitly unpowered): 0 capacity, 0 ridership, 0 ferry boardings, 0 transit score
+    for (const [x, y] of stopCoords) w.tiles[idxOf(x, y, 22)].powered = false;
+    stepMobility(w);
+    for (const [x, y] of stopCoords) {
+      const idx = idxOf(x, y, 22);
+      expect(w.stopCapacity[idx]).toBe(0);
+      expect(w.stopRidership[idx]).toBe(0);
+    }
+    expect(w.transitScore[idxOf(6, 9, 22)]).toBe(0);
+    expect(isTileOnBusCorridor(w, idxOf(10, 10, 22))).toBe(false);
+
+    // Power the grid with coastal tidal arrays -> Grand Mobility Hub & Ferry Piers immediately come online
+    applyToolToTile(w, 2, 17, 'offshore_tidal_array', { free: true });
+    applyToolToTile(w, 3, 17, 'offshore_tidal_array', { free: true });
+    refreshDerivedSystems(w, false);
+    expect(w.stopCapacity[idxOf(10, 14, 22)]).toBeGreaterThan(0);
+    expect(w.stopRidership[idxOf(6, 17, 22)]).toBeGreaterThan(0);
+    expect(w.transitScore[idxOf(10, 14, 22)]).toBeGreaterThan(80);
+    expect(isTileOnBusCorridor(w, idxOf(10, 10, 22))).toBe(true);
+
+    // Flood a station and a home -> flooded home emits 0 shoppers, flooded station drops to 0 cap, Route Query suspends
+    const floodHomeIdx = idxOf(6, 9, 22);
+    const floodHubIdx = idxOf(10, 14, 22);
+    w.tiles[floodHomeIdx].flooded = true;
+    w.tiles[floodHubIdx].flooded = true;
+    stepMobility(w);
+    expect(w.stopCapacity[floodHubIdx]).toBe(0);
+    expect(w.stopRidership[floodHubIdx]).toBe(0);
+    const qFlood = queryTileRoutes(w, floodHomeIdx);
+    expect(qFlood.kind).toBe('empty');
+    expect(qFlood.routes).toHaveLength(0);
+    expect(qFlood.summary).toMatch(/flooded/i);
+  });
+
+  it('isolates disconnected islands completely and distinguishes inland-lake vs coastal Ferry Piers', () => {
+    const w = makeFlatWorld(24, 1105, true);
+    // Split map vertically with a 3-tile water channel (x=11..13) — NO bridges, NO ferries
+    for (let y = 0; y < 24; y++) {
+      for (let x = 11; x <= 13; x++) w.elevation[idxOf(x, y, 24)] = 0;
+    }
+
+    // West Island: only homes + street
+    for (let x = 4; x <= 9; x++) applyToolToTile(w, x, 10, 'complete_street', { free: true });
+    for (let x = 4; x <= 8; x++) {
+      applyToolToTile(w, x, 9, 'green_res', { free: true });
+      w.tiles[idxOf(x, 9, 24)].tier = 3;
+      w.tiles[idxOf(x, 9, 24)].population = 64;
+    }
+
+    // East Island: only commercial + street
+    for (let x = 15; x <= 20; x++) applyToolToTile(w, x, 10, 'complete_street', { free: true });
+    for (let x = 15; x <= 19; x++) {
+      applyToolToTile(w, x, 9, 'commercial_hub', { free: true });
+      w.tiles[idxOf(x, 9, 24)].tier = 1; // Tier 1 commercial has 0 residential pop
+      w.tiles[idxOf(x, 9, 24)].jobs = 16;
+      w.tiles[idxOf(x, 9, 24)].population = 0;
+    }
+
+    refreshDerivedSystems(w, false);
+
+    // Zero shoppers from West Island may leak across water to East Island!
+    for (let x = 15; x <= 19; x++) {
+      expect(w.reachableShoppers[idxOf(x, 9, 24)]).toBe(0);
+    }
+    // Route Query on West Island home must NOT cross water
+    const qWest = queryTileRoutes(w, idxOf(6, 9, 24));
+    for (const r of qWest.routes) {
+      expect(r.toIdx % 24).toBeLessThan(11);
+    }
+
+    // Inland-lake Ferry Pier check: landlocked pond that NEVER touches southern edge y=23
+    const pond = makeFlatWorld(20, 1106, true);
+    for (let y = 8; y <= 12; y++) {
+      for (let x = 8; x <= 12; x++) pond.elevation[idxOf(x, y, 20)] = 0;
+    }
+    applyToolToTile(pond, 8, 10, 'ferry_pier', { free: true });
+    refreshDerivedSystems(pond, false);
+    expect(pond.connectedNeighbors.south).toBe(false);
+    expect(pond.stopRidership[idxOf(8, 10, 20)]).toBe(0); // single pier cannot run cross-bay trips
+
+    // Carve water channel from pond to southern map edge (y=19) -> Pelagic Isles link activates!
+    for (let y = 12; y < 20; y++) pond.elevation[idxOf(10, y, 20)] = 0;
+    stepMobility(pond);
+    expect(pond.connectedNeighbors.south).toBe(true);
+  });
+
+  it('requires connected >=2 stop pairs for Bus Corridors & Park-and-Ride, and activates Grand Hub rapid transit', () => {
+    const w = makeFlatWorld(24, 1107, true);
+    // Two DISCONNECTED road segments (gap at x=11) with 1 bus stop on each
+    for (let x = 4; x <= 10; x++) applyToolToTile(w, x, 10, 'complete_street', { free: true });
+    for (let x = 12; x <= 18; x++) applyToolToTile(w, x, 10, 'complete_street', { free: true });
+    applyToolToTile(w, 6, 10, 'bus_stop', { free: true });
+    applyToolToTile(w, 16, 10, 'bus_stop', { free: true });
+    refreshDerivedSystems(w, false);
+
+    // Must NOT form an active Bus Corridor across the gap!
+    expect(isTileOnBusCorridor(w, idxOf(6, 10, 24))).toBe(false);
+    expect(isTileOnBusCorridor(w, idxOf(16, 10, 24))).toBe(false);
+
+    // Bridge the 1-tile gap at (11,10) -> corridor activates immediately
+    applyToolToTile(w, 11, 10, 'complete_street', { free: true });
+    refreshDerivedSystems(w, false);
+    expect(isTileOnBusCorridor(w, idxOf(6, 10, 24))).toBe(true);
+    expect(isTileOnBusCorridor(w, idxOf(11, 10, 24))).toBe(true);
+    expect(isTileOnBusCorridor(w, idxOf(16, 10, 24))).toBe(true);
+
+    // Single rapid stop (1 metro_station) must NOT trigger Park & Ride (needs >= 2 rapid stops)
+    const pr = makeFlatWorld(32, 1108, true);
+    for (let x = 2; x <= 28; x++) applyToolToTile(pr, x, 14, 'complete_street', { free: true });
+    for (let x = 2; x <= 6; x++) {
+      applyToolToTile(pr, x, 13, 'green_res', { free: true });
+      pr.tiles[idxOf(x, 13, 32)].tier = 3;
+      pr.tiles[idxOf(x, 13, 32)].population = 64;
+    }
+    for (let x = 24; x <= 28; x++) {
+      applyToolToTile(pr, x, 13, 'commercial_hub', { free: true });
+      pr.tiles[idxOf(x, 13, 32)].tier = 3;
+      pr.tiles[idxOf(x, 13, 32)].jobs = 92;
+      pr.tiles[idxOf(x, 13, 32)].population = 10;
+    }
+    applyToolToTile(pr, 10, 15, 'metro_station', { free: true }); // only 1 rapid stop!
+    refreshDerivedSystems(pr, false);
+    expect(pr.metrics.parkRideTrips).toBe(0);
+
+    // Standalone powered Grand Mobility Hub radiates rapid transitScore and is queryable as a station
+    const hubWorld = makeFlatWorld(20, 1109, true);
+    for (let x = 5; x <= 14; x++) applyToolToTile(hubWorld, x, 10, 'complete_street', { free: true });
+    applyToolToTile(hubWorld, 10, 9, 'grand_mobility_hub', { free: true });
+    applyToolToTile(hubWorld, 7, 9, 'green_res', { free: true });
+    hubWorld.tiles[idxOf(7, 9, 20)].tier = 3;
+    hubWorld.tiles[idxOf(7, 9, 20)].population = 64;
+    applyToolToTile(hubWorld, 13, 9, 'commercial_hub', { free: true });
+    hubWorld.tiles[idxOf(13, 9, 20)].tier = 3;
+    hubWorld.tiles[idxOf(13, 9, 20)].jobs = 92;
+    refreshDerivedSystems(hubWorld, false);
+    expect(hubWorld.transitScore[idxOf(10, 9, 20)]).toBeGreaterThan(90);
+    expect(hubWorld.transitScore[idxOf(7, 9, 20)]).toBeGreaterThan(50);
+    const qHub = queryTileRoutes(hubWorld, idxOf(10, 9, 20));
+    expect(qHub.kind).toBe('station');
+  });
+
+  it('enforces exact e-cargo last-mile hop caps (4 tiles default, 6 tiles with Bike Hub) and blocks flooded links', () => {
+    const w = makeFlatWorld(24, 1110, true);
+    // Freight street anchor at (4, 10), followed by 8 consecutive bike_greenway tiles (x=5..12)
+    applyToolToTile(w, 4, 10, 'complete_street', { free: true });
+    for (let x = 5; x <= 12; x++) {
+      applyToolToTile(w, x, 10, 'bike_greenway', { free: true });
+    }
+    const zeroTraffic = new Float32Array(24 * 24);
+    const dNoHub = computeFreightTimeGraph(w, [idxOf(4, 10, 24)], zeroTraffic, 34);
+
+    // Exact 4-tile off-road cap without Bike Hub: x=8 (4 hops) reachable, x=9 (5 hops) unreachable!
+    expect(Number.isFinite(dNoHub[idxOf(8, 10, 24)])).toBe(true);
+    expect(dNoHub[idxOf(8, 10, 24)]).toBeCloseTo(4 * 1.25, 2);
+    expect(dNoHub[idxOf(9, 10, 24)]).toBe(Infinity);
+
+    // Place a Bike Hub micro-depot at (6, 10) (2 hops from road): extends cap from 4 -> 6 hops!
+    applyToolToTile(w, 6, 10, 'bike_hub', { free: true });
+    const dWithHub = computeFreightTimeGraph(w, [idxOf(4, 10, 24)], zeroTraffic, 34);
+    expect(Number.isFinite(dWithHub[idxOf(10, 10, 24)])).toBe(true); // 6 hops -> reachable!
+    expect(dWithHub[idxOf(11, 10, 24)]).toBe(Infinity); // 7 hops -> unreachable!
+
+    // Flooding tile (7, 10) cuts off everything beyond it
+    w.tiles[idxOf(7, 10, 24)].flooded = true;
+    const dFlooded = computeFreightTimeGraph(w, [idxOf(4, 10, 24)], zeroTraffic, 34);
+    expect(Number.isFinite(dFlooded[idxOf(6, 10, 24)])).toBe(true);
+    expect(dFlooded[idxOf(8, 10, 24)]).toBe(Infinity);
+  });
+
+  it('handles Route Query boundary inputs safely and never emits duplicate consecutive transfer legs like Bike -> Bike', () => {
+    const demo = createWorldFromPreset('demo_city', 2042, 32);
+
+    // Out-of-bounds indices return empty cleanly without throwing
+    expect(queryTileRoutes(demo, -1).kind).toBe('empty');
+    expect(queryTileRoutes(demo, demo.tiles.length).kind).toBe('empty');
+    expect(queryTileRoutes(demo, 999999).kind).toBe('empty');
+
+    // Empty grass & water tiles return empty cleanly
+    const waterIdx = demo.elevation.findIndex((e) => e === 0);
+    if (waterIdx >= 0 && demo.tiles[waterIdx].infra === 'none' && demo.tiles[waterIdx].network === 'none') {
+      expect(queryTileRoutes(demo, waterIdx).kind).toBe('empty');
+    }
+
+    // Audit EVERY active tile on Veridia Bay: no self-loops and NO consecutive duplicate legs (e.g. Bike -> Bike)!
+    let checkedRoutes = 0;
+    for (let i = 0; i < demo.tiles.length; i++) {
+      const t = demo.tiles[i];
+      if (t.tier === 0 && t.infra === 'none' && t.network === 'none') continue;
+      const res = queryTileRoutes(demo, i);
+      for (const r of res.routes) {
+        checkedRoutes++;
+        expect(r.fromIdx).not.toBe(r.toIdx);
+        expect(r.riders).toBeGreaterThan(0);
+        if (r.legs) {
+          for (let k = 1; k < r.legs.length; k++) {
+            expect(r.legs[k]).not.toBe(r.legs[k - 1]);
+          }
+        }
+      }
+    }
+    expect(checkedRoutes).toBeGreaterThan(20);
+
+    // Explicit synthetic Bike -> Plaza (Walk) -> Bike corridor must collapse legs to ['Bike'], not ['Bike', 'Bike']
+    const synth = makeFlatWorld(20, 1111, true);
+    for (let x = 4; x <= 7; x++) applyToolToTile(synth, x, 10, 'bike_greenway', { free: true });
+    applyToolToTile(synth, 8, 10, 'pedestrian_plaza', { free: true });
+    for (let x = 9; x <= 13; x++) applyToolToTile(synth, x, 10, 'bike_greenway', { free: true });
+    applyToolToTile(synth, 4, 9, 'green_res', { free: true });
+    synth.tiles[idxOf(4, 9, 20)].tier = 3;
+    synth.tiles[idxOf(4, 9, 20)].population = 64;
+    applyToolToTile(synth, 13, 9, 'commercial_hub', { free: true });
+    synth.tiles[idxOf(13, 9, 20)].tier = 3;
+    synth.tiles[idxOf(13, 9, 20)].jobs = 92;
+    refreshDerivedSystems(synth, false);
+    const qSynth = queryTileRoutes(synth, idxOf(4, 9, 20));
+    expect(qSynth.routes.length).toBeGreaterThan(0);
+    for (const r of qSynth.routes) {
+      if (r.legs) {
+        for (let k = 1; k < r.legs.length; k++) {
+          expect(r.legs[k]).not.toBe(r.legs[k - 1]);
+        }
+      }
+    }
+  });
+
+  it('enforces social-class job mismatch (§§§ executives refuse § factory shifts) and capacity-capped Huff shopper spillover', () => {
+    // 1. Class mismatch: §§§ affluent homes next to § Tier-1 Eco-Industry vs § working-class homes
+    const buildClassWorld = (wealth: 1 | 3) => {
+      const w = makeFlatWorld(20, 1112, true);
+      for (let x = 4; x <= 14; x++) applyToolToTile(w, x, 10, 'complete_street', { free: true });
+      for (let x = 4; x <= 7; x++) {
+        applyToolToTile(w, x, 9, 'green_res', { free: true });
+        const idx = idxOf(x, 9, 20);
+        w.tiles[idx].tier = 3;
+        w.tiles[idx].population = 64;
+        w.tiles[idx].wealth = wealth;
+      }
+      for (let x = 10; x <= 13; x++) {
+        applyToolToTile(w, x, 9, 'eco_industry', { free: true });
+        const idx = idxOf(x, 9, 20);
+        w.tiles[idx].tier = 1; // Tier 1 factory is overwhelmingly § working-class shifts
+        w.tiles[idx].jobs = 18;
+        w.tiles[idx].wealth = 1;
+      }
+      refreshDerivedSystems(w, false);
+      return w;
+    };
+
+    const workingWorld = buildClassWorld(1);
+    const affluentWorld = buildClassWorld(3);
+    expect(workingWorld.workerAccess[idxOf(10, 9, 20)]).toBeGreaterThan(
+      affluentWorld.workerAccess[idxOf(10, 9, 20)] + 25
+    );
+
+    // 2. Capacity-capped Huff IPF spillover: tiny Tier-1 shop right next to 640 residents must spill to farther Tier-3 shop
+    const spill = makeFlatWorld(24, 1113, true);
+    for (let x = 3; x <= 18; x++) applyToolToTile(spill, x, 10, 'bike_greenway', { free: true });
+    for (let x = 3; x <= 7; x++) {
+      for (const y of [9, 11]) {
+        applyToolToTile(spill, x, y, 'green_res', { free: true });
+        const idx = idxOf(x, y, 24);
+        spill.tiles[idx].tier = 3;
+        spill.tiles[idx].population = 64;
+      }
+    }
+    // Near tiny Tier-1 commercial hub (cap = 45) vs far Tier-3 commercial hub (cap = 135)
+    applyToolToTile(spill, 8, 9, 'commercial_hub', { free: true });
+    spill.tiles[idxOf(8, 9, 24)].tier = 1;
+    spill.tiles[idxOf(8, 9, 24)].jobs = 16;
+
+    applyToolToTile(spill, 15, 9, 'commercial_hub', { free: true });
+    spill.tiles[idxOf(15, 9, 24)].tier = 3;
+    spill.tiles[idxOf(15, 9, 24)].jobs = 92;
+    spill.tiles[idxOf(15, 9, 24)].population = 10;
+
+    refreshDerivedSystems(spill, false);
+    const nearShoppers = spill.reachableShoppers[idxOf(8, 9, 24)];
+    const farShoppers = spill.reachableShoppers[idxOf(15, 9, 24)];
+    const totalSupply = 10 * 64 + 10; // 650
+
+    // Far larger Tier-3 shop must capture more shoppers than the tiny saturated Tier-1 shop, and total must conserve
+    expect(farShoppers).toBeGreaterThan(nearShoppers);
+    expect(nearShoppers + farShoppers).toBeLessThanOrEqual(totalSupply + 1);
+  });
+});
+
+describe('Economy & Fiscal Corner Cases', () => {
+  it('handles 0% tax rates, asymmetric zone/wealth blending, dilapidated 0.68x yield, and preview immutability', () => {
+    const w = makeFlatWorld(20, 1201, true);
+    for (let x = 4; x <= 13; x++) {
+      applyToolToTile(w, x, 10, 'green_res', { free: true });
+      const idx = idxOf(x, 10, 20);
+      w.tiles[idx].tier = 3;
+      w.tiles[idx].population = 64;
+      w.tiles[idx].wealth = 3; // 1.38x normal yield
+      w.tiles[idx].powered = true;
+      w.landValue[idx] = 60;
+      w.jobAccess[idx] = 60;
+      w.serviceAccess[idx] = 60;
+    }
+    w.metrics.population = 640;
+
+    // 0% zone + 0% wealth -> exact §0 tax (never negative)
+    w.metrics.taxRates.green_res = 0;
+    w.metrics.wealthTaxRates = { low: 0, mid: 0, high: 0 };
+    stepEconomy(w, false);
+    expect(w.metrics.budgetLedger!.resTax).toBe(0);
+    expect(w.metrics.budgetLedger!.wealthTaxRev!.high).toBe(0);
+
+    // 0% zone + 20% wealth === 10% zone + 10% wealth (exact 50/50 blend!)
+    w.metrics.wealthTaxRates = { low: 20, mid: 20, high: 20 };
+    stepEconomy(w, false);
+    const asymTax = w.metrics.budgetLedger!.resTax;
+    expect(asymTax).toBeGreaterThan(0);
+
+    w.metrics.taxRates.green_res = 10;
+    w.metrics.wealthTaxRates = { low: 10, mid: 10, high: 10 };
+    stepEconomy(w, false);
+    const symTax = w.metrics.budgetLedger!.resTax;
+    expect(asymTax).toBe(symTax);
+
+    // Dilapidated buildings drop from 1.38x (§§§) to 0.68x yield -> exact 0.68 / 1.38 ratio
+    for (let x = 4; x <= 13; x++) w.tiles[idxOf(x, 10, 20)].dilapidated = true;
+    stepEconomy(w, false);
+    const dilapTax = w.metrics.budgetLedger!.resTax;
+    expect(dilapTax / symTax).toBeCloseTo(0.68 / 1.38, 1);
+
+    // Preview stepEconomy(w, false) MUST NEVER mutate treasury, bondDebt, or deficitStrikes
+    w.metrics.treasury = 1234;
+    w.metrics.bondDebt = 2750;
+    w.deficitStrikes = 0;
+    stepEconomy(w, false);
+    expect(w.metrics.treasury).toBe(1234);
+    expect(w.metrics.bondDebt).toBe(2750);
+    expect(w.deficitStrikes).toBe(0);
+  });
+
+  it('validates Green Bond cap, partial/insufficient repayment, tiny residual payoff, and Municipal Receivership state machine', () => {
+    const w = makeFlatWorld(20, 1202, true);
+    w.metrics.treasury = 500;
+    w.metrics.bondDebt = 0;
+
+    // Repay with 0 debt fails cleanly
+    expect(repayGreenBond(w).ok).toBe(false);
+
+    // Issue up to §10,000 debt cap: 4 bonds reach 11,000, 5th must fail cleanly
+    for (let k = 0; k < 4; k++) expect(issueGreenBond(w).ok).toBe(true);
+    expect(w.metrics.bondDebt).toBe(11000);
+    expect(issueGreenBond(w).ok).toBe(false);
+    expect(w.metrics.bondDebt).toBe(11000);
+
+    // Partial repayment when debt < 2500 pays exact remaining debt; insufficient treasury fails cleanly
+    w.metrics.bondDebt = 900;
+    w.metrics.treasury = 400;
+    expect(repayGreenBond(w).ok).toBe(false);
+    expect(w.metrics.treasury).toBe(400);
+    expect(w.metrics.bondDebt).toBe(900);
+
+    w.metrics.treasury = 1000;
+    const partial = repayGreenBond(w);
+    expect(partial.ok).toBe(true);
+    expect(partial.paid).toBe(900);
+    expect(w.metrics.bondDebt).toBe(0);
+    expect(w.metrics.treasury).toBe(100);
+
+    // Tiny residual bond debt (e.g. §50) amortizes smoothly to exact §0 without sticking or going negative
+    w.metrics.bondDebt = 50;
+    w.metrics.treasury = 5000;
+    for (let m = 0; m < 6 && w.metrics.bondDebt > 0; m++) {
+      stepEconomy(w, true);
+      expect(w.metrics.bondDebt).toBeGreaterThanOrEqual(0);
+    }
+    expect(w.metrics.bondDebt).toBe(0);
+
+    // Municipal Receivership State Machine (Career mode: sandboxMode = false):
+    // 1) Mild overdraft (-§300, above -§500 threshold) does NOT trigger Strike 1
+    const r = makeFlatWorld(20, 1203, false);
+    r.sandboxMode = false;
+    r.metrics.treasury = -300;
+    r.deficitStrikes = 0;
+    r.fiscalStatus = 'healthy';
+    stepEconomy(r, true);
+    expect(r.deficitStrikes).toBe(0);
+    expect(r.fiscalStatus).toBe('healthy');
+
+    // 2) Strike 1 below -§500 -> 'warning', deficitStrikes = 1
+    r.metrics.treasury = -700;
+    stepEconomy(r, true);
+    expect(r.deficitStrikes).toBe(1);
+    expect(r.fiscalStatus).toBe('warning');
+
+    // 3) Strike 2 below -§500 with bond headroom -> auto-bailout (+2000 treasury, +2500 debt), recovers to 'warning'
+    r.metrics.treasury = -900;
+    r.metrics.bondDebt = 0;
+    stepEconomy(r, true);
+    expect(r.metrics.bondDebt).toBe(2500);
+    expect(r.metrics.treasury).toBeGreaterThan(0);
+    expect(r.fiscalStatus).toBe('warning');
+    expect(r.deficitStrikes).toBe(1);
+
+    // 4) Strike 2 when already above bailout headroom (bondDebt = 9000 -> 9000+2500 > 10000) -> stays 'receivership', no bailout
+    r.metrics.treasury = -900;
+    r.metrics.bondDebt = 9000;
+    r.deficitStrikes = 1;
+    stepEconomy(r, true);
+    expect(r.fiscalStatus).toBe('receivership');
+    expect(r.deficitStrikes).toBe(2);
+    expect(r.metrics.bondDebt).toBeLessThan(9000); // only amortized, NO +2500 bailout added!
+
+    // 5) Sandbox Mode never triggers warning/receivership regardless of negative treasury
+    r.sandboxMode = true;
+    r.metrics.treasury = -5000;
+    stepEconomy(r, true);
+    expect(r.fiscalStatus).toBe('healthy');
+    expect(r.deficitStrikes).toBe(0);
+  });
+
+  it('withholds all trade costs and bonuses when border edges are unconnected, and validates exact traffic-economy step thresholds', () => {
+    const w = makeFlatWorld(20, 1204, true);
+    for (let x = 4; x <= 13; x++) {
+      applyToolToTile(w, x, 10, 'complete_street', { free: true });
+      applyToolToTile(w, x, 9, 'commercial_hub', { free: true });
+      const idx = idxOf(x, 9, 20);
+      w.tiles[idx].tier = 3;
+      w.tiles[idx].jobs = 92;
+      w.tiles[idx].powered = true;
+      w.tiles[idx].wealth = 2;
+      w.landValue[idx] = 60;
+      w.customerAccess[idx] = 70;
+      w.goodsAccess[idx] = 70;
+    }
+    w.metrics.population = 1000;
+    w.metrics.powerGenMW = 300;
+    w.metrics.powerDemandMW = 50; // huge surplus, but north edge disconnected!
+    w.connectedNeighbors = { north: false, east: false, south: false, west: false };
+
+    // Enable ALL 4 trade contracts while disconnected -> ZERO trade cost, ZERO power export, ZERO bonuses
+    w.tradeContracts = {
+      power_export: true,
+      eco_freight: true,
+      flood_mutual_aid: true,
+      rail_pact: true,
+    };
+    // Flood 5 built tiles and 10 empty grass tiles -> ONLY built tiles count toward storm repair!
+    for (let x = 4; x <= 8; x++) w.tiles[idxOf(x, 10, 20)].flooded = true;
+    for (let x = 4; x <= 13; x++) w.tiles[idxOf(x, 15, 20)].flooded = true; // empty grass!
+    stepEconomy(w, false);
+    expect(w.metrics.budgetLedger!.tradeCost).toBe(0);
+    expect(w.metrics.budgetLedger!.powerExport).toBe(0);
+    // Unconnected flood_mutual_aid must NOT discount the 5 flooded built tiles (5 * 12 = 60)
+    expect(w.metrics.budgetLedger!.stormRepairCost).toBe(5 * DIFFICULTY_PROFILES.standard.stormRepairPerTile);
+
+    // Clear floods and check exact traffic threshold edges:
+    for (let i = 0; i < w.tiles.length; i++) w.tiles[i].flooded = false;
+    const baseRoadCost = 10 * TOOL_CATALOG.complete_street.upkeep;
+
+    // Road wear threshold: traffic = 40 -> 0% wear; traffic = 41 -> >0% wear; traffic = 120 -> exact +85% cap; traffic = 160 -> still +85%
+    for (let x = 4; x <= 13; x++) w.streetTraffic[idxOf(x, 10, 20)] = 40;
+    stepEconomy(w, false);
+    expect(w.metrics.budgetLedger!.roadsUpkeep).toBe(baseRoadCost);
+
+    for (let x = 4; x <= 13; x++) w.streetTraffic[idxOf(x, 10, 20)] = 49;
+    stepEconomy(w, false);
+    const commAt49 = w.metrics.budgetLedger!.commTax;
+    expect(w.metrics.budgetLedger!.roadsUpkeep).toBeGreaterThan(baseRoadCost);
+
+    // Gridlock tax drag edge: traffic = 49 -> 0% drag; traffic = 50 -> drag engages!
+    for (let x = 4; x <= 13; x++) w.streetTraffic[idxOf(x, 10, 20)] = 50;
+    stepEconomy(w, false);
+    expect(w.metrics.budgetLedger!.commTax).toBeLessThan(commAt49);
+
+    // Saturation check at 120 vs 160: both road wear (+85%) and commercial tax drag (-18%) saturate at 120
+    for (let x = 4; x <= 13; x++) w.streetTraffic[idxOf(x, 10, 20)] = 120;
+    stepEconomy(w, false);
+    const roadAt120 = w.metrics.budgetLedger!.roadsUpkeep;
+    const commAt120 = w.metrics.budgetLedger!.commTax;
+    expect(roadAt120).toBe(Math.round(baseRoadCost * 1.85));
+
+    for (let x = 4; x <= 13; x++) w.streetTraffic[idxOf(x, 10, 20)] = 160;
+    stepEconomy(w, false);
+    expect(w.metrics.budgetLedger!.roadsUpkeep).toBe(roadAt120);
+    expect(w.metrics.budgetLedger!.commTax).toBe(commAt120);
+
+    // Free Transit zeroes fares while transit fleet ops upkeep STILL scales with ridership
+    w.metrics.transitPct = 40;
+    w.metrics.transitFunding = 100;
+    w.ordinances.free_transit = false;
+    stepEconomy(w, false);
+    const normalFares = w.metrics.budgetLedger!.transitFares;
+    const normalTransitUpkeep = w.metrics.budgetLedger!.transitUpkeep;
+    expect(normalFares).toBe(Math.round(400 * 0.24));
+    expect(normalTransitUpkeep).toBe(Math.round(400 * 0.06));
+
+    w.ordinances.free_transit = true;
+    stepEconomy(w, false);
+    expect(w.metrics.budgetLedger!.transitFares).toBe(0);
+    expect(w.metrics.budgetLedger!.transitUpkeep).toBe(normalTransitUpkeep);
+  });
+
+  it('keeps multimodal Dijkstra strictly deterministic across repeated runs and respects brownout transit drag', () => {
+    const w = makeFlatWorld(22, 1205, true);
+    for (let x = 4; x <= 16; x++) applyToolToTile(w, x, 10, 'tram_avenue', { free: true });
+    applyToolToTile(w, 4, 10, 'tram_stop', { free: true });
+    applyToolToTile(w, 16, 10, 'tram_stop', { free: true });
+    w.tileTemp.fill(26);
+    w.metrics.transitFunding = 100;
+    w.metrics.brownoutRatio = 0;
+
+    const clear1 = computeMultimodalTimes(w, [idxOf(4, 10, 22)], 20);
+    const clear2 = computeMultimodalTimes(w, [idxOf(4, 10, 22)], 20);
+    expect(clear1[idxOf(16, 10, 22)]).toBe(clear2[idxOf(16, 10, 22)]);
+
+    // Severe rolling brownout (50% > 25% threshold) slows electric Tram headways deterministically
+    w.metrics.brownoutRatio = 0.5;
+    const brownout = computeMultimodalTimes(w, [idxOf(4, 10, 22)], 20);
+    // Expected brownoutTransitDrag = 1 + min(0.45, (0.5 - 0.2) * 0.9) = 1.27
+    expect(brownout[idxOf(16, 10, 22)]).toBeCloseTo(clear1[idxOf(16, 10, 22)] * 1.27, 2);
+  });
+
+  it('computes conserved per-tile job class breakdowns and accurate users served across all civic buildings & landmarks', () => {
+    const w = makeFlatWorld(22, 1206, true);
+    for (let x = 4; x <= 16; x++) applyToolToTile(w, x, 10, 'complete_street', { free: true });
+
+    // Workplace tiles covering every job-class profile
+    applyToolToTile(w, 5, 9, 'eco_industry', { free: true });
+    w.tiles[idxOf(5, 9, 22)].tier = 1;
+    w.tiles[idxOf(5, 9, 22)].jobs = 18;
+
+    applyToolToTile(w, 7, 9, 'commercial_hub', { free: true });
+    w.tiles[idxOf(7, 9, 22)].tier = 3;
+    w.tiles[idxOf(7, 9, 22)].wealth = 3;
+    w.tiles[idxOf(7, 9, 22)].population = 10;
+    w.tiles[idxOf(7, 9, 22)].jobs = 92;
+
+    applyToolToTile(w, 9, 9, 'mixed_use', { free: true });
+    w.tiles[idxOf(9, 9, 22)].tier = 2;
+    w.tiles[idxOf(9, 9, 22)].wealth = 2;
+    w.tiles[idxOf(9, 9, 22)].population = 32;
+    w.tiles[idxOf(9, 9, 22)].jobs = 22;
+
+    applyToolToTile(w, 11, 9, 'green_res', { free: true });
+    w.tiles[idxOf(11, 9, 22)].tier = 3;
+    w.tiles[idxOf(11, 9, 22)].wealth = 1;
+    w.tiles[idxOf(11, 9, 22)].population = 64;
+    w.tiles[idxOf(11, 9, 22)].jobs = 6;
+
+    applyToolToTile(w, 13, 9, 'eco_arcology', { free: true });
+
+    // Civic buildings & landmarks
+    applyToolToTile(w, 8, 11, 'cooling_clinic', { free: true });
+    applyToolToTile(w, 10, 11, 'civic_school', { free: true });
+    applyToolToTile(w, 12, 11, 'mayors_hall', { free: true });
+    applyToolToTile(w, 14, 11, 'botanical_conservatory', { free: true });
+
+    refreshDerivedSystems(w, false);
+
+    // Job class breakdowns must strictly conserve integer counts and percentage sums (100%)
+    const indMix = getTileJobClassBreakdown(w.tiles[idxOf(5, 9, 22)])!;
+    expect(indMix.total).toBe(18);
+    expect(indMix.low + indMix.mid + indMix.high).toBe(18);
+    expect(indMix.pctLow + indMix.pctMid + indMix.pctHigh).toBe(100);
+    expect(indMix.pctLow).toBe(75);
+    expect(indMix.pctHigh).toBe(0);
+
+    const commMix = getTileJobClassBreakdown(w.tiles[idxOf(7, 9, 22)])!;
+    expect(commMix.total).toBe(92);
+    expect(commMix.low + commMix.mid + commMix.high).toBe(92);
+    expect(commMix.pctLow).toBe(20);
+    expect(commMix.pctMid).toBe(45);
+    expect(commMix.pctHigh).toBe(35);
+
+    const arcMix = getTileJobClassBreakdown(w.tiles[idxOf(13, 9, 22)])!;
+    expect(arcMix.total).toBe(220);
+    expect(arcMix.low + arcMix.mid + arcMix.high).toBe(220);
+    expect(arcMix.pctLow).toBe(30);
+    expect(arcMix.pctMid).toBe(45);
+    expect(arcMix.pctHigh).toBe(25);
+
+    // Empty grass returns null job class breakdown
+    expect(getTileJobClassBreakdown(w.tiles[idxOf(19, 19, 22)])).toBeNull();
+
+    // Civic buildings report exact Users Served = servedPop + servedJobs (including Eco-Arcology!)
+    const totalExpectedUsers = 18 + (10 + 92) + (32 + 22) + (64 + 6) + (360 + 220); // 824
+    const clinic = inspectCivicTile(w, idxOf(8, 11, 22))!;
+    expect(clinic.servedUsers).toBe(clinic.servedPop + clinic.servedJobs);
+    expect(clinic.servedUsers).toBe(totalExpectedUsers);
+    expect(clinic.servedCityUsersPct).toBe(100);
+    expect(clinic.servedUsersByClass.low + clinic.servedUsersByClass.mid + clinic.servedUsersByClass.high).toBe(
+      clinic.servedPop
+    );
+
+    const hall = inspectCivicTile(w, idxOf(12, 11, 22))!;
+    expect(hall.kind).toBe('mayors_hall');
+    expect(hall.auraRadius).toBe(7);
+    expect(hall.servedUsers).toBeGreaterThan(0);
+    expect(hall.servedUsers).toBe(hall.servedPop + hall.servedJobs);
+
+    const cons = inspectCivicTile(w, idxOf(14, 11, 22))!;
+    expect(cons.kind).toBe('botanical_conservatory');
+    expect(cons.auraRadius).toBe(8);
+    expect(cons.servedUsers).toBeGreaterThan(0);
+    expect(cons.servedUsers).toBe(cons.servedPop + cons.servedJobs);
+
+    // Offline civic building serves exactly 0 users
+    w.tiles[idxOf(10, 11, 22)].powered = false;
+    const offlineSchool = inspectCivicTile(w, idxOf(10, 11, 22))!;
+    expect(offlineSchool.operational).toBe(false);
+    expect(offlineSchool.servedUsers).toBe(0);
+    expect(offlineSchool.servedBlocks).toBe(0);
+  });
+
+  it('validates River Delta starting land depth, seasonal dilemma gating, Makerspace trade-off, Veridia Bay covenants, Dilapidated distress copy, and E-Cargo non-ping-pong', () => {
+    // 1. River Delta 64x64 starting parcel has >= 70% buildable land while keeping scenic riverfront (>= 10% water)
+    const rd = createWorldFromPreset('river_delta', 2026, 64);
+    let ownedTiles = 0;
+    let ownedLand = 0;
+    for (let y = 0; y < 64; y++) {
+      for (let x = 0; x < 64; x++) {
+        if (!isTileInOwnedParcel(rd, x, y)) continue;
+        ownedTiles++;
+        if (rd.elevation[idxOf(x, y, 64)] > 0) ownedLand++;
+      }
+    }
+    const landRatio = ownedLand / ownedTiles;
+    expect(landRatio).toBeGreaterThanOrEqual(0.7);
+    expect(landRatio).toBeLessThanOrEqual(0.92);
+
+    // 2. Summer Heatwave Readiness Pact does NOT fire during Autumn or Winter
+    const dWorld = makeFlatWorld(20, 1207, true);
+    dWorld.metrics.population = 120;
+    for (const season of ['autumn', 'winter'] as const) {
+      dWorld.clock.season = season;
+      dWorld.dilemmaHistory = [];
+      for (let k = 0; k < 20; k++) {
+        dWorld.activeDilemma = null;
+        dWorld.dilemmaCooldownTicks = 0;
+        dWorld.clock.day = (k % 15) + 1;
+        stepDilemmas(dWorld);
+        const queued = (dWorld as { activeDilemma: { id: string } | null }).activeDilemma;
+        if (queued) {
+          expect(queued.id).not.toBe('cool_roof_alliance');
+          dWorld.dilemmaHistory.push(queued.id);
+        }
+      }
+    }
+
+    // 3. Clean-Tech Makerspace Bid Option 1 trades +§450 for -8 demand (not free resilience)
+    const makerspace = DILEMMA_CATALOG.find((d) => d.id === 'regional_tech_campus')!;
+    dWorld.activeDilemma = makerspace;
+    dWorld.metrics.demand.eco_industry = 20;
+    const treasBefore = dWorld.metrics.treasury;
+    resolveDilemma(dWorld, 1);
+    expect(dWorld.metrics.treasury).toBe(treasBefore + 450);
+    expect(dWorld.metrics.demand.eco_industry).toBe(12);
+
+    // 4. Veridia Bay starts with protected Affordable (§) Covenant cottages and keeps strong § workforce after 60 ticks
+    const demo = createWorldFromPreset('demo_city', 2042, 32);
+    const lockedCount = demo.tiles.filter((t) => t.affordableLock).length;
+    expect(lockedCount).toBeGreaterThanOrEqual(10);
+    for (let k = 0; k < 60; k++) stepSimulation(demo);
+    expect(demo.metrics.wealthPop?.low ?? 0).toBeGreaterThanOrEqual(250);
+
+    // 5. Dilapidated building under sustained outage/flood distress reports distress copy (not slipped Land Value!)
+    const dil = makeFlatWorld(18, 1208, true);
+    for (let x = 5; x <= 11; x++) applyToolToTile(dil, x, 9, 'complete_street', { free: true });
+    applyToolToTile(dil, 8, 8, 'commercial_hub', { free: true });
+    const dIdx = idxOf(8, 8, 18);
+    dil.tiles[dIdx].tier = 2;
+    dil.tiles[dIdx].jobs = 42;
+    dil.tiles[dIdx].dilapidated = true;
+    dil.tiles[dIdx].distressTicks = 10;
+    dil.tiles[dIdx].powered = false;
+    dil.landValue[dIdx] = 78;
+    stepGrowth(dil);
+    expect(dil.tiles[dIdx].bottlenecks?.some((b) => b.includes('power, flood, or heat distress'))).toBe(true);
+    expect(dil.tiles[dIdx].bottlenecks?.some((b) => b.includes('property values slipped'))).toBe(false);
+
+    // 6. Clear-street freight route does NOT ping-pong Truck -> E-Cargo -> Truck across an adjacent plaza/bikeway
+    const fr = makeFlatWorld(20, 1209, true);
+    for (let x = 4; x <= 14; x++) applyToolToTile(fr, x, 10, 'complete_street', { free: true });
+    // Parallel bikeway right beside street (y=9, x=6..12)
+    for (let x = 6; x <= 12; x++) applyToolToTile(fr, x, 9, 'bike_greenway', { free: true });
+    applyToolToTile(fr, 4, 11, 'eco_industry', { free: true });
+    fr.tiles[idxOf(4, 11, 20)].tier = 2;
+    fr.tiles[idxOf(4, 11, 20)].jobs = 40;
+    applyToolToTile(fr, 14, 11, 'commercial_hub', { free: true });
+    fr.tiles[idxOf(14, 11, 20)].tier = 2;
+    fr.tiles[idxOf(14, 11, 20)].jobs = 42;
+    refreshDerivedSystems(fr, false);
+    const qInd = queryTileRoutes(fr, idxOf(4, 11, 20));
+    const freightRoutes = qInd.routes.filter((r) => r.purpose === 'freight');
+    expect(freightRoutes.length).toBeGreaterThan(0);
+    for (const r of freightRoutes) {
+      expect(r.legs?.join(' -> ')).not.toBe('Truck -> E-Cargo -> Truck');
+    }
+  });
+
+  it('traces street Car, Bus, and Freight routes strictly end-to-end without U-turns and surfaces matching Car origins on clicked buildings', () => {
+    const w = makeFlatWorld(26, 1210, true);
+    // Horizontal Complete Street Bus Corridor from x=4..22, y=12
+    for (let x = 4; x <= 22; x++) applyToolToTile(w, x, 12, 'complete_street', { free: true });
+    applyToolToTile(w, 7, 12, 'bus_stop', { free: true });
+    applyToolToTile(w, 19, 12, 'bus_stop', { free: true });
+
+    // West cluster (x=4..6): Mixed-Use + Eco-Industry
+    for (let x = 4; x <= 5; x++) {
+      applyToolToTile(w, x, 11, 'eco_industry', { free: true });
+      w.tiles[idxOf(x, 11, 26)].tier = 3;
+      w.tiles[idxOf(x, 11, 26)].jobs = 74;
+    }
+    applyToolToTile(w, 6, 11, 'mixed_use', { free: true });
+    w.tiles[idxOf(6, 11, 26)].tier = 2;
+    w.tiles[idxOf(6, 11, 26)].population = 32;
+    w.tiles[idxOf(6, 11, 26)].jobs = 22;
+
+    // East cluster (x=18..22): Commercial frontage + 2-deep Green Residential behind it
+    for (let x = 18; x <= 20; x++) {
+      applyToolToTile(w, x, 11, 'commercial_hub', { free: true });
+      w.tiles[idxOf(x, 11, 26)].tier = 3;
+      w.tiles[idxOf(x, 11, 26)].jobs = 92;
+      w.tiles[idxOf(x, 11, 26)].population = 10;
+    }
+    for (let x = 18; x <= 21; x++) {
+      applyToolToTile(w, x, 10, 'green_res', { free: true }); // 2-deep lot!
+      w.tiles[idxOf(x, 10, 26)].tier = 3;
+      w.tiles[idxOf(x, 10, 26)].population = 64;
+      w.tiles[idxOf(x, 10, 26)].jobs = 6;
+    }
+    for (let x = 21; x <= 22; x++) {
+      applyToolToTile(w, x, 11, 'green_res', { free: true });
+      w.tiles[idxOf(x, 11, 26)].tier = 3;
+      w.tiles[idxOf(x, 11, 26)].population = 64;
+      w.tiles[idxOf(x, 11, 26)].jobs = 6;
+    }
+
+    refreshDerivedSystems(w, false);
+
+    // Query middle street tile (12, 12) between the West and East districts
+    const midRoadIdx = idxOf(12, 12, 26);
+    expect(w.streetTraffic[midRoadIdx]).toBeGreaterThanOrEqual(4);
+    const roadQ = queryTileRoutes(w, midRoadIdx);
+    const carRoute = roadQ.routes.find((r) => r.mode === 'car');
+    expect(carRoute).toBeDefined();
+
+    // Every route on the through-street MUST be a simple path (zero repeated tiles -> zero U-turns at midRoadIdx!)
+    for (const r of roadQ.routes) {
+      expect(r.path).toContain(midRoadIdx);
+      expect(new Set(r.path).size).toBe(r.path.length);
+      const midPos = r.path.indexOf(midRoadIdx);
+      expect(midPos).toBeGreaterThan(0);
+      expect(midPos).toBeLessThan(r.path.length - 1);
+      // Enters and exits from opposite sides of midRoadIdx
+      expect(r.path[midPos - 1]).not.toBe(r.path[midPos + 1]);
+    }
+
+    // Clicking the Car route's origin building, destination building, AND a 2-deep Residential home all show Car flows!
+    const originQ = queryTileRoutes(w, carRoute!.fromIdx);
+    expect(originQ.byMode.car).toBeGreaterThan(0);
+
+    const destQ = queryTileRoutes(w, carRoute!.toIdx);
+    expect(destQ.byMode.car).toBeGreaterThan(0);
+
+    const twoDeepHomeQ = queryTileRoutes(w, idxOf(19, 10, 26));
+    expect(twoDeepHomeQ.byMode.car).toBeGreaterThan(0);
+  });
+});

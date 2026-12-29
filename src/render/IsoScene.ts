@@ -487,8 +487,8 @@ export class IsoSceneController {
 
       const tile = this.pickTile(e.clientX, e.clientY);
       if (tile) {
-        // Clicking an unowned expansion parcel offers to buy it
-        if (!isTileInOwnedParcel(this.world, tile.x, tile.y)) {
+        // Clicking an unowned expansion parcel with a build tool offers to buy it; Inspect still inspects cleanly
+        if (!isTileInOwnedParcel(this.world, tile.x, tile.y) && this.activeTool !== 'inspect') {
           const { px, py } = parcelCoordsOf(this.world, tile.x, tile.y);
           this.callbacks.onUnownedParcelClick?.(px, py);
           return;

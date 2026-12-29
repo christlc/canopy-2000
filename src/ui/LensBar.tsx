@@ -55,6 +55,11 @@ export function LensBar({ onRotate, onZoom, onResetCamera, onFollowVehicle }: Le
   const lowPct = Math.round((wp.low / wpTotal) * 100);
   const midPct = Math.round((wp.mid / wpTotal) * 100);
   const highPct = Math.max(0, 100 - lowPct - midPct);
+  const wj = m.wealthJobs ?? { low: 0, mid: 0, high: 0 };
+  const wjTotal = wj.low + wj.mid + wj.high;
+  const jLowPct = wjTotal > 0 ? Math.round((wj.low / wjTotal) * 100) : 0;
+  const jMidPct = wjTotal > 0 ? Math.round((wj.mid / wjTotal) * 100) : 0;
+  const jHighPct = wjTotal > 0 ? Math.max(0, 100 - jLowPct - jMidPct) : 0;
   const greenModePct = m.population + m.jobs > 0 ? 100 - m.carPct : 0;
 
   return (
@@ -222,8 +227,13 @@ export function LensBar({ onRotate, onZoom, onResetCamera, onFollowVehicle }: Le
                 <span>Clash</span>
               </div>
               <div className="legend-live-stats mono" id="lens-live-stats">
-                Aff {m.affordabilityScore ?? 70} · §{lowPct}% §§{midPct}% §§§{highPct}%
+                Aff {m.affordabilityScore ?? 70} · Pop §{lowPct}% §§{midPct}% §§§{highPct}%
               </div>
+              {wjTotal > 0 && (
+                <div className="legend-live-stats mono" id="lens-live-jobs-class" style={{ marginTop: 1 }}>
+                  Jobs §{jLowPct}% · §§{jMidPct}% · §§§{jHighPct}%
+                </div>
+              )}
             </>
           )}
         </div>

@@ -97,10 +97,10 @@ export const DILEMMA_CATALOG: DilemmaEvent[] = [
         demandBoost: 18,
       },
       {
-        label: 'Require Full Zoning Fees (+§600)',
-        impactPreview: '+§600 Treasury · +4 Resilience',
-        treasuryDelta: 600,
-        resilienceDelta: 4,
+        label: 'Require Full Zoning Fees (+§450)',
+        impactPreview: '+§450 Treasury · -8 Zone Demand (startup passes)',
+        treasuryDelta: 450,
+        demandBoost: -8,
       },
     ],
   },
@@ -197,6 +197,9 @@ export function stepDilemmas(world: WorldState): void {
     if (d.options.some((opt) => opt.enableOrdinance && world.ordinances[opt.enableOrdinance])) {
       return false;
     }
+    if (d.id === 'cool_roof_alliance') {
+      return world.clock.season === 'spring' || world.clock.season === 'summer';
+    }
     if (d.id === 'fare_free_trial') {
       return hasTransitStops || pop >= 180;
     }
@@ -243,10 +246,11 @@ export function resolveDilemma(world: WorldState, optionIdx: 0 | 1): string | nu
     );
   }
   if (opt.demandBoost) {
-    world.metrics.demand.green_res = Math.min(100, world.metrics.demand.green_res + opt.demandBoost);
-    world.metrics.demand.mixed_use = Math.min(100, world.metrics.demand.mixed_use + opt.demandBoost);
-    world.metrics.demand.commercial_hub = Math.min(100, world.metrics.demand.commercial_hub + opt.demandBoost);
-    world.metrics.demand.eco_industry = Math.min(100, world.metrics.demand.eco_industry + opt.demandBoost);
+    const clampDem = (v: number) => Math.max(-100, Math.min(100, v));
+    world.metrics.demand.green_res = clampDem(world.metrics.demand.green_res + opt.demandBoost);
+    world.metrics.demand.mixed_use = clampDem(world.metrics.demand.mixed_use + opt.demandBoost);
+    world.metrics.demand.commercial_hub = clampDem(world.metrics.demand.commercial_hub + opt.demandBoost);
+    world.metrics.demand.eco_industry = clampDem(world.metrics.demand.eco_industry + opt.demandBoost);
   }
   if (opt.enableOrdinance) {
     world.ordinances[opt.enableOrdinance] = true;

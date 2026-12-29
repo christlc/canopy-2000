@@ -14,6 +14,7 @@ import {
   Video,
   X,
 } from 'lucide-react';
+import { DIFFICULTY_PROFILES, ORDINANCE_CATALOG } from '../sim/types';
 import { getParcelPrice } from '../sim/world';
 import { getEmergencyActionCost } from '../sim/systems/events';
 import { useGameStore } from '../state/gameStore';
@@ -314,20 +315,42 @@ export function MayorDeskOverlay({ onStopFollow, onCycleFollow }: MayorDeskOverl
           </div>
           <p className="desk-body">{dilemma.body}</p>
           <div className="desk-options">
-            {dilemma.options.map((opt, idx) => (
-              <button
-                key={opt.label}
-                id={`btn-dilemma-${idx}`}
-                className="desk-option-btn"
-                onClick={() => {
-                  answerDilemma(idx as 0 | 1);
-                  setOpenPanel('none');
-                }}
-              >
-                <span className="desk-option-label">{opt.label}</span>
-                <span className="desk-option-impact mono">{opt.impactPreview}</span>
-              </button>
-            ))}
+            {dilemma.options.map((opt, idx) => {
+              const ordSpec = opt.enableOrdinance
+                ? ORDINANCE_CATALOG.find((o) => o.id === opt.enableOrdinance)
+                : undefined;
+              const upkeepMult = DIFFICULTY_PROFILES[world.difficulty ?? 'standard'].upkeepMult;
+              const ongoingCost = ordSpec ? Math.round(ordSpec.monthlyCost * upkeepMult) : 0;
+              return (
+                <button
+                  key={opt.label}
+                  id={`btn-dilemma-${idx}`}
+                  className="desk-option-btn"
+                  onClick={() => {
+                    answerDilemma(idx as 0 | 1);
+                    setOpenPanel('none');
+                  }}
+                >
+                  <span className="desk-option-label">{opt.label}</span>
+                  <span className="desk-option-impact mono">{opt.impactPreview}</span>
+                  {ordSpec && (
+                    <span
+                      className="desk-option-upkeep mono"
+                      style={{
+                        fontSize: 10,
+                        fontWeight: 700,
+                        color: ongoingCost > 0 ? '#b45309' : '#0f766e',
+                        marginTop: 2,
+                      }}
+                    >
+                      {ongoingCost > 0
+                        ? `Ongoing: -§${ongoingCost}/mo (${ordSpec.name}${ordSpec.id === 'free_transit' ? ' + §0 fares' : ''})`
+                        : `Ongoing: §0/mo (${ordSpec.name})`}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
         </section>
       )}

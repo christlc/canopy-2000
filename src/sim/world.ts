@@ -832,8 +832,8 @@ export function applyToolToTile(
     tile.bottleneck = 'Operational';
     tile.bottlenecks = ['Operational'];
     if (tool === 'eco_arcology') {
-      tile.population = 220;
-      tile.jobs = 120;
+      tile.population = 360;
+      tile.jobs = 220;
     } else {
       tile.population = 0;
       tile.jobs = 0;

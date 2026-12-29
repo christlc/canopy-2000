@@ -51,7 +51,7 @@ export function StarterGuide() {
       </div>
 
       <p className="starter-note">
-        Your starter <strong>Wind Turbine &amp; Battery</strong> are already running on the central ridge.
+        Your starter <strong>Wind Turbine &amp; Battery</strong> are already running inside your starting parcel.
       </p>
 
       <div className="starter-steps">
@@ -68,7 +68,7 @@ export function StarterGuide() {
         <GuideStep
           done={step3}
           title="3. Reach 80 Residents (Tier 1)"
-          detail="Press 4x speed to unlock Mayor's Hall (+§400 grant), then inspect lenses."
+          detail="Press 4x speed to unlock Mayor's Hall (+§250 base grant), then inspect lenses."
         />
       </div>
     </aside>

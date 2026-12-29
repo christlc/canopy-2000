@@ -31,7 +31,7 @@ import { createWorldFromPreset, type PresetOptions } from '../sim/terrainGen';
 import { refreshDerivedSystems, stepSimulation } from '../sim/engine';
 import { issueGreenBond, repayGreenBond } from '../sim/systems/economy';
 import { dispatchEmergencyAction, triggerClimateEvent } from '../sim/systems/events';
-import { inspectCivicTile, isTileOnBusCorridor, queryTileRoutes } from '../sim/systems/mobility';
+import { getTileJobClassBreakdown, inspectCivicTile, isTileOnBusCorridor, queryTileRoutes } from '../sim/systems/mobility';
 import { inspectEnergyTile } from '../sim/systems/energy';
 import { resolveDilemma } from '../sim/systems/dilemmas';
 import { createScenarioWorld, loadScenarioMedals } from '../sim/systems/scenarios';
@@ -936,5 +936,6 @@ export function getSelectedTileEntity(state: GameStoreState) {
     busCorridorActive: state.world.tiles[idx].infra === 'bus_stop' ? isTileOnBusCorridor(state.world, idx) : false,
     civicInfo: inspectCivicTile(state.world, idx),
     energyInfo: inspectEnergyTile(state.world, idx),
+    jobClassBreakdown: getTileJobClassBreakdown(state.world.tiles[idx]),
   };
 }

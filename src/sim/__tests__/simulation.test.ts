@@ -2535,6 +2535,146 @@ describe('Pass B Deep Loop: Parcels, Milestones, Landmarks, Trade, Dilemmas, Sce
     // Mid-corridor road at x=11 (well past the tiny x=8 shop) must carry real commuter flow to East Downtown
     expect(odWorld.streetTraffic[idxOf(11, 14, 32)]).toBeGreaterThanOrEqual(20);
   });
+
+  it('supports capped Bike/Plaza e-cargo last-mile freight bypass, Bike Hub range boost, Park & Ride interception, and multi-leg transfer chains', () => {
+    // 1. E-Cargo last-mile freight on Bike Greenway: 4-tile default cap, 6-tile cap with Bike Hub micro-depot
+    const cargo = createEmptyWorld('coastal_bay', 810, 26);
+    cargo.elevation.fill(2);
+    applyToolToTile(cargo, 1, 1, 'wind_turbine', { free: true });
+    applyToolToTile(cargo, 2, 1, 'battery_bank', { free: true });
+    cargo.metrics.batteryStoredMWh = 200;
+
+    // Street freight trunk from Factory (x=4) to handoff (x=10)
+    for (let x = 4; x <= 10; x++) {
+      applyToolToTile(cargo, x, 12, 'complete_street', { free: true });
+    }
+    applyToolToTile(cargo, 4, 11, 'eco_industry', { free: true });
+    cargo.tiles[idxOf(4, 11, 26)].tier = 2;
+    cargo.tiles[idxOf(4, 11, 26)].jobs = 40;
+
+    // 5-tile Bike Greenway extension (x=11..15)
+    for (let x = 11; x <= 15; x++) {
+      applyToolToTile(cargo, x, 12, 'bike_greenway', { free: true });
+    }
+    // Shop A at 3rd bike tile (x=13, within 4-tile cap); Shop B at 5th bike tile (x=15, beyond 4-tile cap!)
+    applyToolToTile(cargo, 13, 11, 'commercial_hub', { free: true });
+    cargo.tiles[idxOf(13, 11, 26)].tier = 2;
+    cargo.tiles[idxOf(13, 11, 26)].jobs = 42;
+    applyToolToTile(cargo, 15, 11, 'commercial_hub', { free: true });
+    cargo.tiles[idxOf(15, 11, 26)].tier = 2;
+    cargo.tiles[idxOf(15, 11, 26)].jobs = 42;
+
+    refreshDerivedSystems(cargo, false);
+    expect(cargo.goodsAccess[idxOf(13, 11, 26)]).toBeGreaterThanOrEqual(20);
+    expect(cargo.goodsAccess[idxOf(15, 11, 26)]).toBe(0);
+
+    // Route Query on Shop A shows Truck -> E-Cargo multimodal freight chain
+    const shopARoute = queryTileRoutes(cargo, idxOf(13, 11, 26));
+    const freightLeg = shopARoute.routes.find((r) => r.purpose === 'freight');
+    expect(freightLeg?.legs).toEqual(['Truck', 'E-Cargo']);
+
+    // Adding a Bike Hub micro-depot at the street/bikeway handoff (10, 11) extends e-cargo reach to 6 tiles -> Shop B unblocks!
+    applyToolToTile(cargo, 10, 11, 'bike_hub', { free: true });
+    refreshDerivedSystems(cargo, false);
+    expect(cargo.goodsAccess[idxOf(15, 11, 26)]).toBeGreaterThanOrEqual(20);
+
+    // 2. Park & Ride car-to-transit interception: edge Metro Station cuts downtown corridor traffic & adds station riders
+    const prBase = createEmptyWorld('coastal_bay', 811, 32);
+    prBase.elevation.fill(2);
+    applyToolToTile(prBase, 1, 1, 'wind_turbine', { free: true });
+    applyToolToTile(prBase, 2, 1, 'battery_bank', { free: true });
+    prBase.metrics.batteryStoredMWh = 200;
+    for (let x = 4; x <= 24; x++) {
+      applyToolToTile(prBase, x, 14, 'complete_street', { free: true });
+    }
+    // Outer West suburb (x=4..6)
+    for (let x = 4; x <= 6; x++) {
+      for (const y of [13, 15]) {
+        applyToolToTile(prBase, x, y, 'green_res', { free: true });
+        const rt = prBase.tiles[idxOf(x, y, 32)];
+        rt.tier = 3;
+        rt.population = 64;
+        rt.wealth = 2;
+      }
+    }
+    // Far East Downtown (x=21..23)
+    for (let x = 21; x <= 23; x++) {
+      for (const y of [13, 15]) {
+        applyToolToTile(prBase, x, y, 'commercial_hub', { free: true });
+        const ct = prBase.tiles[idxOf(x, y, 32)];
+        ct.tier = 3;
+        ct.jobs = 92;
+        ct.wealth = 2;
+      }
+    }
+    for (let k = 0; k < 3; k++) stepMobility(prBase);
+    const downtownTrafficBefore = prBase.streetTraffic[idxOf(18, 14, 32)];
+    expect(downtownTrafficBefore).toBeGreaterThan(15);
+
+    // Add paired edge Park & Ride Metro Station (x=9, y=13) + Downtown Metro Station (x=22, y=12)
+    applyToolToTile(prBase, 9, 13, 'metro_station', { free: true });
+    applyToolToTile(prBase, 22, 12, 'metro_station', { free: true });
+    // Connect downtown metro to street
+    applyToolToTile(prBase, 23, 12, 'bike_greenway', { free: true });
+    applyToolToTile(prBase, 24, 12, 'complete_street', { free: true });
+    applyToolToTile(prBase, 24, 13, 'complete_street', { free: true });
+    for (let k = 0; k < 3; k++) stepMobility(prBase);
+
+    const downtownTrafficAfter = prBase.streetTraffic[idxOf(18, 14, 32)];
+    expect(prBase.metrics.parkRideTrips ?? 0).toBeGreaterThan(0);
+    expect(downtownTrafficAfter).toBeLessThan(downtownTrafficBefore);
+    expect(prBase.stopRidership[idxOf(9, 13, 32)]).toBeGreaterThan(0);
+
+    // 3. Multi-leg commuter transfer chain in Route Query (Bike -> Metro)
+    applyToolToTile(prBase, 7, 13, 'bike_greenway', { free: true });
+    applyToolToTile(prBase, 8, 13, 'bike_greenway', { free: true });
+    const homeRoute = queryTileRoutes(prBase, idxOf(6, 13, 32));
+    const multiLeg = homeRoute.routes.find((r) => r.legs && r.legs.length >= 2 && r.legs.includes('Metro'));
+    expect(multiLeg).toBeDefined();
+  });
+
+  it('surfaces Car trips in Route Query for Complete Streets (including moderate traffic & long corridors) and car-driving homes', () => {
+    const w = createEmptyWorld('coastal_bay', 812, 48);
+    w.elevation.fill(2);
+    applyToolToTile(w, 2, 2, 'wind_turbine', { free: true });
+    applyToolToTile(w, 3, 2, 'battery_bank', { free: true });
+    w.metrics.batteryStoredMWh = 200;
+
+    // 24-tile arterial Complete Street connecting West homes (x=6..8) and East offices (x=28..30)
+    for (let x = 6; x <= 30; x++) {
+      applyToolToTile(w, x, 20, 'complete_street', { free: true });
+    }
+    for (let x = 6; x <= 8; x++) {
+      applyToolToTile(w, x, 19, 'green_res', { free: true });
+      w.tiles[idxOf(x, 19, 48)].tier = 2;
+      w.tiles[idxOf(x, 19, 48)].population = 34;
+    }
+    for (let x = 28; x <= 30; x++) {
+      applyToolToTile(w, x, 19, 'commercial_hub', { free: true });
+      w.tiles[idxOf(x, 19, 48)].tier = 2;
+      w.tiles[idxOf(x, 19, 48)].jobs = 42;
+    }
+    for (let k = 0; k < 3; k++) stepMobility(w);
+
+    const midStreetIdx = idxOf(18, 20, 48);
+    expect(w.streetTraffic[midStreetIdx]).toBeGreaterThanOrEqual(4);
+
+    // Mid-corridor arterial tile (>10 tiles from both ends, moderate <40 traffic) must report Car trips!
+    const midQuery = queryTileRoutes(w, midStreetIdx);
+    expect(midQuery.byMode.car).toBeGreaterThan(0);
+
+    // Residential building driving onto the road must also report Car trips!
+    const homeQuery = queryTileRoutes(w, idxOf(7, 19, 48));
+    expect(homeQuery.byMode.car).toBeGreaterThan(0);
+
+    // Even after adding a Bus corridor along the street, BOTH Bus and Car appear on the street
+    applyToolToTile(w, 8, 20, 'bus_stop', { free: true });
+    applyToolToTile(w, 28, 20, 'bus_stop', { free: true });
+    stepMobility(w);
+    const busStreetQuery = queryTileRoutes(w, idxOf(10, 20, 48));
+    expect(busStreetQuery.byMode.car).toBeGreaterThan(0);
+    expect(busStreetQuery.byMode.bus).toBeGreaterThan(0);
+  });
 });
 
 
