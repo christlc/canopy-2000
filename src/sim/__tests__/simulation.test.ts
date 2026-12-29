@@ -2448,6 +2448,93 @@ describe('Pass B Deep Loop: Parcels, Milestones, Landmarks, Trade, Dilemmas, Sce
     }
     expect(restored.clock.tick).toBe(6);
   });
+
+  it('caps saturated Huff destinations to spill jobs/workers and aligns road traffic with Huff O-D hubs (including mixed_use)', () => {
+    // 1. Capacity-capped Huff spillover: tiny home right next to massive job hub cannot hoard hundreds of jobs
+    const capWorld = createEmptyWorld('coastal_bay', 808, 32);
+    capWorld.elevation.fill(1);
+    applyToolToTile(capWorld, 2, 2, 'wind_turbine', { free: true });
+    applyToolToTile(capWorld, 3, 2, 'battery_bank', { free: true });
+    capWorld.metrics.batteryStoredMWh = 200;
+    for (let x = 6; x <= 20; x++) {
+      applyToolToTile(capWorld, x, 14, 'complete_street', { free: true });
+    }
+    // Job hub at x=8..9 (2 T3 offices = 184 jobs)
+    for (const [cx, cy] of [[8, 13], [9, 13]]) {
+      applyToolToTile(capWorld, cx, cy, 'commercial_hub', { free: true });
+      const ct = capWorld.tiles[idxOf(cx, cy, 32)];
+      ct.tier = 3;
+      ct.jobs = 92;
+      ct.wealth = 2;
+    }
+    // Tiny T1 cottage right next door (pop = 14, workforce cap ~12 jobs)
+    applyToolToTile(capWorld, 10, 13, 'green_res', { free: true });
+    const tiny = capWorld.tiles[idxOf(10, 13, 32)];
+    tiny.tier = 1;
+    tiny.population = 14;
+    tiny.wealth = 2;
+    // Larger unsaturated suburb 6-7 tiles away (4 T3 homes = 256 pop, cap ~218 jobs > 184 total jobs)
+    for (const [rx, ry] of [[16, 13], [17, 13], [16, 15], [17, 15]]) {
+      applyToolToTile(capWorld, rx, ry, 'green_res', { free: true });
+      const sub = capWorld.tiles[idxOf(rx, ry, 32)];
+      sub.tier = 3;
+      sub.population = 64;
+      sub.wealth = 2;
+    }
+
+    refreshDerivedSystems(capWorld, false);
+
+    // Tiny adjacent home is capped near its workforce capacity (~12 jobs) instead of hoarding excess
+    expect(capWorld.reachableJobs[idxOf(10, 13, 32)]).toBeLessThan(18);
+    // Spillover jobs reach the farther suburb strongly
+    expect(capWorld.reachableJobs[idxOf(16, 13, 32)]).toBeGreaterThan(35);
+    expect(capWorld.jobAccess[idxOf(16, 13, 32)]).toBeGreaterThanOrEqual(45);
+
+    // 2. Huff-aligned road traffic: West homes + mixed_use drive PAST a tiny nearby T1 shop to reach major East downtown
+    const odWorld = createEmptyWorld('coastal_bay', 809, 32);
+    odWorld.elevation.fill(1);
+    applyToolToTile(odWorld, 2, 2, 'wind_turbine', { free: true });
+    applyToolToTile(odWorld, 3, 2, 'battery_bank', { free: true });
+    odWorld.metrics.batteryStoredMWh = 200;
+    for (let x = 4; x <= 22; x++) {
+      applyToolToTile(odWorld, x, 14, 'complete_street', { free: true });
+    }
+    // West residential + mixed_use neighborhood (x = 4..6)
+    for (let x = 4; x <= 6; x++) {
+      applyToolToTile(odWorld, x, 13, 'green_res', { free: true });
+      const r = odWorld.tiles[idxOf(x, 13, 32)];
+      r.tier = 3;
+      r.population = 64;
+      r.wealth = 2;
+      applyToolToTile(odWorld, x, 15, 'mixed_use', { free: true });
+      const m = odWorld.tiles[idxOf(x, 15, 32)];
+      m.tier = 3;
+      m.population = 68;
+      m.jobs = 16;
+      m.wealth = 2;
+    }
+    // Tiny nearby T1 shop at x=8 (would have absorbed 100% of nearest-only car traffic previously!)
+    applyToolToTile(odWorld, 8, 13, 'commercial_hub', { free: true });
+    const tinyShop = odWorld.tiles[idxOf(8, 13, 32)];
+    tinyShop.tier = 1;
+    tinyShop.jobs = 16;
+    tinyShop.wealth = 1;
+
+    // Major East Downtown job center at x=14..16 (6 T3 commercial hubs = 552 jobs, ~15m away on clear road)
+    for (let x = 14; x <= 16; x++) {
+      for (const y of [13, 15]) {
+        applyToolToTile(odWorld, x, y, 'commercial_hub', { free: true });
+        const c = odWorld.tiles[idxOf(x, y, 32)];
+        c.tier = 3;
+        c.jobs = 92;
+        c.wealth = 2;
+      }
+    }
+    for (let k = 0; k < 3; k++) stepMobility(odWorld);
+
+    // Mid-corridor road at x=11 (well past the tiny x=8 shop) must carry real commuter flow to East Downtown
+    expect(odWorld.streetTraffic[idxOf(11, 14, 32)]).toBeGreaterThanOrEqual(20);
+  });
 });
 
 

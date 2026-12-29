@@ -532,6 +532,14 @@ function huffDecayWeight(minutes: number, decay: HuffDecayParams): number {
   return 1 / Math.pow(Math.max(minutes, decay.minDistFloor) + decay.decayOffset, decay.decayExp);
 }
 
+type HuffFlowCallback = (
+  originSources: number[],
+  targets: number[],
+  flows: Float32Array,
+  len: number,
+  classIdx?: number
+) => void;
+
 interface ClassMatchedHuffConfig {
   originByClass: [Float32Array, Float32Array, Float32Array];
   targetCapByClass: [Float32Array, Float32Array, Float32Array];
@@ -540,6 +548,8 @@ interface ClassMatchedHuffConfig {
   targets: number[];
   outsideAttr: number;
   decay: HuffDecayParams;
+  maxCapRatio?: number;
+  onFlow?: HuffFlowCallback;
 }
 
 interface SecondaryHuffTarget {
@@ -550,19 +560,53 @@ interface SecondaryHuffTarget {
   outsideAttr: number;
   decay: HuffDecayParams;
   out: Float32Array;
+  maxCapRatio?: number;
+  onFlow?: HuffFlowCallback;
   classMatched?: ClassMatchedHuffConfig;
 }
 
+interface HuffBucketCache {
+  sources: number[];
+  weight: number;
+  dist: Float32Array;
+  primarySlots: Int32Array;
+  primaryDecay: Float32Array;
+  secondarySlots: Int32Array | null;
+  secondaryDecay: Float32Array | null;
+}
+
+function extractReachableTargets(
+  dist: Float32Array,
+  targets: number[],
+  decay: HuffDecayParams
+): { slots: Int32Array; decayW: Float32Array } {
+  let len = 0;
+  for (let k = 0; k < targets.length; k++) {
+    if (dist[targets[k]] <= decay.maxMinutes) len++;
+  }
+  const slots = new Int32Array(len);
+  const decayW = new Float32Array(len);
+  let p = 0;
+  for (let k = 0; k < targets.length; k++) {
+    const d = dist[targets[k]];
+    if (d <= decay.maxMinutes) {
+      slots[p] = k;
+      decayW[p] = huffDecayWeight(d, decay);
+      p++;
+    }
+  }
+  return { slots, decayW };
+}
+
 /**
- * Strictly conserved Huff-Model spatial allocation across the exact multimodal network
+ * Strictly conserved, capacity-capped Huff-Model spatial allocation across the exact multimodal network
  * (walk, bike, Bus Corridors, Trams, Ferries, Metro — slowed by street gridlock & brownouts).
  *
- * Each origin block's mass (`originWeights`) is split across all reachable active destinations
- * (`destTargets` with capacities `destCapacity`) proportional to
- * `cap / (max(minutes, minDistFloor) + decayOffset)^decayExp` plus an `outsideAttr` option —
- * guaranteeing zero double-counting while preventing same-block (`d=0`) self-absorption!
- * Empty/unbuilt tiles receive their projected capture if a Tier-1 building (`defaultDestCap`) were placed there.
- * Optional `secondary` and `classMatched` allocations reuse the exact same Dijkstra distances at zero extra pathfinding cost.
+ * Uses a single Dijkstra pass per origin macro-cell followed by up to 3 lightweight Iterative
+ * Proportional Fitting (IPF) passes (~0.5ms) so saturated destinations cap near `maxCapRatio * cap`
+ * and cleanly spill excess supply to farther unsaturated neighborhoods—zero double-counting and
+ * zero extra pathfinding cost. Optional `onFlow` callbacks emit the exact converged O-D flows for
+ * downstream road traffic assignment.
  */
 function projectConservedHuffField(
   world: WorldState,
@@ -574,7 +618,9 @@ function projectConservedHuffField(
   decay: HuffDecayParams,
   ctx: MultimodalGraphCtx,
   secondary?: SecondaryHuffTarget,
-  primaryClassMatched?: ClassMatchedHuffConfig
+  primaryClassMatched?: ClassMatchedHuffConfig,
+  maxCapRatio: number = 0,
+  onPrimaryFlow?: HuffFlowCallback
 ): Float32Array {
   const { size, elevation } = world;
   const count = size * size;
@@ -601,127 +647,27 @@ function projectConservedHuffField(
   const graphMaxMinutes = secondary
     ? Math.max(decay.maxMinutes, secondary.decay.maxMinutes)
     : decay.maxMinutes;
-  const activeAttr = new Float32Array(destTargets.length);
-  const secAttr = secondary ? new Float32Array(secondary.targets.length) : null;
-  const clsBufLen = Math.max(
-    secondary?.classMatched?.targets.length ?? 0,
-    primaryClassMatched?.targets.length ?? 0
-  );
-  const clsAttr = clsBufLen > 0 ? new Float32Array(clsBufLen) : null;
 
-  const allocateInto = (
-    dist: Float32Array,
-    weight: number,
-    targets: number[],
-    capacity: Float32Array,
-    defaultCap: number,
-    targetOutsideAttr: number,
-    targetDecay: HuffDecayParams,
-    attrBuf: Float32Array,
-    targetOut: Float32Array
-  ) => {
-    let totalAttr = 0;
-    for (let k = 0; k < targets.length; k++) {
-      const idx = targets[k];
-      const d = dist[idx];
-      if (d <= targetDecay.maxMinutes) {
-        const a = capacity[idx] * huffDecayWeight(d, targetDecay);
-        attrBuf[k] = a;
-        totalAttr += a;
-      } else {
-        attrBuf[k] = 0;
-      }
-    }
-
-    const denom = totalAttr + targetOutsideAttr;
-    if (totalAttr > 0) {
-      for (let k = 0; k < targets.length; k++) {
-        const a = attrBuf[k];
-        if (a > 0) {
-          targetOut[targets[k]] += weight * (a / denom);
-        }
-      }
-    }
-
-    for (let u = 0; u < count; u++) {
-      if (capacity[u] > 0) continue;
-      const d = dist[u];
-      if (d <= targetDecay.maxMinutes) {
-        const hypAttr = defaultCap * huffDecayWeight(d, targetDecay);
-        targetOut[u] += weight * (hypAttr / (denom + hypAttr));
-      }
-    }
-  };
-
-  const allocateClassMatched = (
-    dist: Float32Array,
-    sources: number[],
-    cfg: ClassMatchedHuffConfig
-  ) => {
-    if (!clsAttr) return;
-    for (let c = 0; c < 3; c++) {
-      let mass = 0;
-      const origArr = cfg.originByClass[c];
-      for (let s = 0; s < sources.length; s++) {
-        mass += origArr[sources[s]];
-      }
-      mass *= cfg.weightScale;
-      if (mass <= 0) continue;
-
-      const capArr = cfg.targetCapByClass[c];
-      const outArr = cfg.outByClass[c];
-      let totalAttr = 0;
-      for (let k = 0; k < cfg.targets.length; k++) {
-        const idx = cfg.targets[k];
-        const d = dist[idx];
-        const cap = capArr[idx];
-        if (cap > 0 && d <= cfg.decay.maxMinutes) {
-          const a = cap * huffDecayWeight(d, cfg.decay);
-          clsAttr[k] = a;
-          totalAttr += a;
-        } else {
-          clsAttr[k] = 0;
-        }
-      }
-      const denom = totalAttr + cfg.outsideAttr;
-      if (totalAttr > 0) {
-        for (let k = 0; k < cfg.targets.length; k++) {
-          const a = clsAttr[k];
-          if (a > 0) {
-            outArr[cfg.targets[k]] += mass * (a / denom);
-          }
-        }
-      }
-    }
-  };
-
-  const runAllocation = (sources: number[], weight: number) => {
+  // 1. Single Dijkstra pass per origin macro-cell; cache compact reachable target lists
+  const entries: HuffBucketCache[] = [];
+  const pushBucket = (sources: number[], weight: number) => {
     const { dist } = computeMultimodalGraph(world, sources, graphMaxMinutes, ctx);
-    allocateInto(dist, weight, destTargets, destCapacity, defaultDestCap, outsideAttr, decay, activeAttr, out);
-    if (primaryClassMatched) {
-      allocateClassMatched(dist, sources, primaryClassMatched);
-    }
-    if (secondary && secAttr) {
-      allocateInto(
-        dist,
-        weight * secondary.weightScale,
-        secondary.targets,
-        secondary.capacity,
-        secondary.defaultCap,
-        secondary.outsideAttr,
-        secondary.decay,
-        secAttr,
-        secondary.out
-      );
-      if (secondary.classMatched) {
-        allocateClassMatched(dist, sources, secondary.classMatched);
-      }
-    }
+    const prim = extractReachableTargets(dist, destTargets, decay);
+    const sec = secondary ? extractReachableTargets(dist, secondary.targets, secondary.decay) : null;
+    entries.push({
+      sources,
+      weight,
+      dist,
+      primarySlots: prim.slots,
+      primaryDecay: prim.decayW,
+      secondarySlots: sec ? sec.slots : null,
+      secondaryDecay: sec ? sec.decayW : null,
+    });
   };
 
   for (const [key, bucket] of buckets.entries()) {
     if (bucket.sources.length === 1) {
-      runAllocation(bucket.sources, bucket.weight);
+      pushBucket(bucket.sources, bucket.weight);
       continue;
     }
     const cx = (key % cellsPerRow) * cellSize;
@@ -739,10 +685,262 @@ function projectConservedHuffField(
     }
     if (hasWater) {
       for (const s of bucket.sources) {
-        runAllocation([s], originWeights[s]);
+        pushBucket([s], originWeights[s]);
       }
     } else {
-      runAllocation(bucket.sources, bucket.weight);
+      pushBucket(bucket.sources, bucket.weight);
+    }
+  }
+
+  // 2. Capacity-capped Iterative Proportional Fitting (up to 3 passes, early-exits if unsaturated)
+  const solveField = (
+    useSecondary: boolean,
+    targets: number[],
+    capacity: Float32Array,
+    defaultCap: number,
+    weightScale: number,
+    targetOutsideAttr: number,
+    targetDecay: HuffDecayParams,
+    capRatio: number,
+    targetOut: Float32Array,
+    onFlow?: HuffFlowCallback
+  ) => {
+    const tLen = targets.length;
+    const attrMult = new Float32Array(tLen).fill(1.0);
+    const activeOut = new Float32Array(tLen);
+    const bucketDenoms = new Float32Array(entries.length);
+    const maxIters = capRatio > 0 ? 3 : 1;
+
+    for (let iter = 0; iter < maxIters; iter++) {
+      activeOut.fill(0);
+      for (let b = 0; b < entries.length; b++) {
+        const e = entries[b];
+        const slots = useSecondary ? e.secondarySlots! : e.primarySlots;
+        const decayW = useSecondary ? e.secondaryDecay! : e.primaryDecay;
+        let baseTotalAttr = 0;
+        let squeezedTotalAttr = 0;
+        for (let p = 0; p < slots.length; p++) {
+          const k = slots[p];
+          const baseA = capacity[targets[k]] * decayW[p];
+          baseTotalAttr += baseA;
+          squeezedTotalAttr += attrMult[k] * baseA;
+        }
+        const baseDenom = baseTotalAttr + targetOutsideAttr;
+        bucketDenoms[b] = baseDenom;
+        if (baseTotalAttr > 0 && squeezedTotalAttr > 0) {
+          const captured = e.weight * weightScale * (baseTotalAttr / baseDenom);
+          for (let p = 0; p < slots.length; p++) {
+            const k = slots[p];
+            const a = attrMult[k] * capacity[targets[k]] * decayW[p];
+            if (a > 0) {
+              activeOut[k] += captured * (a / squeezedTotalAttr);
+            }
+          }
+        }
+      }
+
+      if (capRatio <= 0 || iter === maxIters - 1) break;
+      let anyOverflow = false;
+      for (let k = 0; k < tLen; k++) {
+        const capLimit = capacity[targets[k]] * capRatio;
+        if (capLimit > 0 && activeOut[k] > capLimit * 1.02) {
+          anyOverflow = true;
+          // Damped proportional squeeze so saturated nearby lots spill excess to farther districts
+          const ratio = capLimit / activeOut[k];
+          attrMult[k] = Math.max(0.04, attrMult[k] * (0.85 * ratio + 0.15));
+        }
+      }
+      if (!anyOverflow) break;
+    }
+
+    for (let k = 0; k < tLen; k++) {
+      targetOut[targets[k]] = activeOut[k];
+    }
+
+    // Emit exact converged O-D flows per bucket if requested
+    if (onFlow) {
+      const flowTargets = new Array<number>(tLen);
+      const flowVals = new Float32Array(tLen);
+      for (let b = 0; b < entries.length; b++) {
+        const e = entries[b];
+        const slots = useSecondary ? e.secondarySlots! : e.primarySlots;
+        const decayW = useSecondary ? e.secondaryDecay! : e.primaryDecay;
+        let baseTotalAttr = 0;
+        let squeezedTotalAttr = 0;
+        for (let p = 0; p < slots.length; p++) {
+          const k = slots[p];
+          const baseA = capacity[targets[k]] * decayW[p];
+          baseTotalAttr += baseA;
+          squeezedTotalAttr += attrMult[k] * baseA;
+        }
+        if (baseTotalAttr <= 0 || squeezedTotalAttr <= 0) continue;
+        const captured = e.weight * weightScale * (baseTotalAttr / (baseTotalAttr + targetOutsideAttr));
+        let len = 0;
+        for (let p = 0; p < slots.length; p++) {
+          const k = slots[p];
+          const a = attrMult[k] * capacity[targets[k]] * decayW[p];
+          if (a > 0) {
+            flowTargets[len] = targets[k];
+            flowVals[len] = captured * (a / squeezedTotalAttr);
+            len++;
+          }
+        }
+        if (len > 0) onFlow(e.sources, flowTargets, flowVals, len);
+      }
+    }
+
+    // Hypothetical unbuilt-tile previews using accessibility denominators
+    for (let b = 0; b < entries.length; b++) {
+      const e = entries[b];
+      const dist = e.dist;
+      const denom = bucketDenoms[b];
+      const scaledW = e.weight * weightScale;
+      for (let u = 0; u < count; u++) {
+        if (capacity[u] > 0) continue;
+        const d = dist[u];
+        if (d <= targetDecay.maxMinutes) {
+          const hypAttr = defaultCap * huffDecayWeight(d, targetDecay);
+          targetOut[u] += scaledW * (hypAttr / (denom + hypAttr));
+        }
+      }
+    }
+  };
+
+  // 3. Capacity-capped Class-Matched IPF (§ / §§ / §§§)
+  const solveClassMatched = (useSecondary: boolean, cfg: ClassMatchedHuffConfig) => {
+    const tLen = cfg.targets.length;
+    const capRatio = cfg.maxCapRatio ?? 0;
+    const maxIters = capRatio > 0 ? 3 : 1;
+    const attrMult = new Float32Array(tLen);
+    const activeOut = new Float32Array(tLen);
+    const bucketMasses = new Float32Array(entries.length);
+    const flowTargets = cfg.onFlow ? new Array<number>(tLen) : null;
+    const flowVals = cfg.onFlow ? new Float32Array(tLen) : null;
+
+    for (let c = 0; c < 3; c++) {
+      const origArr = cfg.originByClass[c];
+      let hasAnyMass = false;
+      for (let b = 0; b < entries.length; b++) {
+        const srcs = entries[b].sources;
+        let m = 0;
+        for (let s = 0; s < srcs.length; s++) m += origArr[srcs[s]];
+        m *= cfg.weightScale;
+        bucketMasses[b] = m;
+        if (m > 0) hasAnyMass = true;
+      }
+      if (!hasAnyMass) continue;
+
+      const capArr = cfg.targetCapByClass[c];
+      const outArr = cfg.outByClass[c];
+      attrMult.fill(1.0);
+
+      for (let iter = 0; iter < maxIters; iter++) {
+        activeOut.fill(0);
+        for (let b = 0; b < entries.length; b++) {
+          const mass = bucketMasses[b];
+          if (mass <= 0) continue;
+          const e = entries[b];
+          const slots = useSecondary ? e.secondarySlots! : e.primarySlots;
+          const decayW = useSecondary ? e.secondaryDecay! : e.primaryDecay;
+          let baseTotalAttr = 0;
+          let squeezedTotalAttr = 0;
+          for (let p = 0; p < slots.length; p++) {
+            const k = slots[p];
+            const cap = capArr[cfg.targets[k]];
+            if (cap > 0) {
+              const baseA = cap * decayW[p];
+              baseTotalAttr += baseA;
+              squeezedTotalAttr += attrMult[k] * baseA;
+            }
+          }
+          if (baseTotalAttr > 0 && squeezedTotalAttr > 0) {
+            const captured = mass * (baseTotalAttr / (baseTotalAttr + cfg.outsideAttr));
+            for (let p = 0; p < slots.length; p++) {
+              const k = slots[p];
+              const cap = capArr[cfg.targets[k]];
+              if (cap > 0) {
+                const a = attrMult[k] * cap * decayW[p];
+                if (a > 0) activeOut[k] += captured * (a / squeezedTotalAttr);
+              }
+            }
+          }
+        }
+
+        if (capRatio <= 0 || iter === maxIters - 1) break;
+        let anyOverflow = false;
+        for (let k = 0; k < tLen; k++) {
+          const capLimit = capArr[cfg.targets[k]] * capRatio;
+          if (capLimit > 0 && activeOut[k] > capLimit * 1.02) {
+            anyOverflow = true;
+            const ratio = capLimit / activeOut[k];
+            attrMult[k] = Math.max(0.04, attrMult[k] * (0.85 * ratio + 0.15));
+          }
+        }
+        if (!anyOverflow) break;
+      }
+
+      for (let k = 0; k < tLen; k++) {
+        outArr[cfg.targets[k]] = activeOut[k];
+      }
+
+      if (cfg.onFlow && flowTargets && flowVals) {
+        for (let b = 0; b < entries.length; b++) {
+          const mass = bucketMasses[b];
+          if (mass <= 0) continue;
+          const e = entries[b];
+          const slots = useSecondary ? e.secondarySlots! : e.primarySlots;
+          const decayW = useSecondary ? e.secondaryDecay! : e.primaryDecay;
+          let baseTotalAttr = 0;
+          let squeezedTotalAttr = 0;
+          for (let p = 0; p < slots.length; p++) {
+            const k = slots[p];
+            const cap = capArr[cfg.targets[k]];
+            if (cap > 0) {
+              const baseA = cap * decayW[p];
+              baseTotalAttr += baseA;
+              squeezedTotalAttr += attrMult[k] * baseA;
+            }
+          }
+          if (baseTotalAttr <= 0 || squeezedTotalAttr <= 0) continue;
+          const captured = mass * (baseTotalAttr / (baseTotalAttr + cfg.outsideAttr));
+          let len = 0;
+          for (let p = 0; p < slots.length; p++) {
+            const k = slots[p];
+            const cap = capArr[cfg.targets[k]];
+            if (cap > 0) {
+              const a = attrMult[k] * cap * decayW[p];
+              if (a > 0) {
+                flowTargets[len] = cfg.targets[k];
+                flowVals[len] = captured * (a / squeezedTotalAttr);
+                len++;
+              }
+            }
+          }
+          if (len > 0) cfg.onFlow(e.sources, flowTargets, flowVals, len, c);
+        }
+      }
+    }
+  };
+
+  solveField(false, destTargets, destCapacity, defaultDestCap, 1.0, outsideAttr, decay, maxCapRatio, out, onPrimaryFlow);
+  if (primaryClassMatched) {
+    solveClassMatched(false, primaryClassMatched);
+  }
+  if (secondary) {
+    solveField(
+      true,
+      secondary.targets,
+      secondary.capacity,
+      secondary.defaultCap,
+      secondary.weightScale,
+      secondary.outsideAttr,
+      secondary.decay,
+      secondary.maxCapRatio ?? 0,
+      secondary.out,
+      secondary.onFlow
+    );
+    if (secondary.classMatched) {
+      solveClassMatched(true, secondary.classMatched);
     }
   }
 
@@ -1198,9 +1396,10 @@ export function stepMobility(world: WorldState): void {
   const freightTimes = computeFreightTimeGraph(world, freightSinks, prevTraffic, 34);
   const goodsTimes = computeFreightTimeGraph(world, goodsSources, prevTraffic, 32);
 
-  // --- Strictly Conserved Class-Matched Huff-Model Shopper, Worker & Job Allocation ---
-  // Reuses the exact residential & workplace Dijkstra passes to allocate shoppers AND class-matched
-  // § / §§ / §§§ workers & jobs at zero extra pathfinding cost!
+  // --- Strictly Conserved, Capacity-Capped Class-Matched Huff-Model Allocation ---
+  // Single Dijkstra pass per macro-cell + up to 3 lightweight IPF passes so saturated blocks
+  // spill surplus jobs/workers/shoppers to farther districts AND emit exact O-D district flows
+  // for downstream road traffic assignment!
   const workersField = new Float32Array(count);
   const workersByClass: [Float32Array, Float32Array, Float32Array] = [
     new Float32Array(count),
@@ -1212,6 +1411,101 @@ export function stepMobility(world: WorldState): void {
     new Float32Array(count),
     new Float32Array(count),
   ];
+
+  // Destination district grid (~6x6 districts) for fast Huff-aligned car & freight routing
+  const odCellSize = Math.max(5, Math.ceil(size / 6));
+  const odCols = Math.ceil(size / odCellSize);
+  const odCount = odCols * odCols;
+  const odKeyOf = (idx: number) =>
+    Math.floor(Math.floor(idx / size) / odCellSize) * odCols + Math.floor((idx % size) / odCellSize);
+  const tileOD = new Map<number, Float32Array>();
+  const districtTargets = new Map<number, Set<number>>();
+
+  const ensureTileOD = (originIdx: number): Float32Array => {
+    let arr = tileOD.get(originIdx);
+    if (!arr) {
+      arr = new Float32Array(odCount);
+      tileOD.set(originIdx, arr);
+    }
+    return arr;
+  };
+
+  const registerDistrictTarget = (targetIdx: number): number => {
+    const dKey = odKeyOf(targetIdx);
+    let tSet = districtTargets.get(dKey);
+    if (!tSet) {
+      tSet = new Set<number>();
+      districtTargets.set(dKey, tSet);
+    }
+    tSet.add(targetIdx);
+    return dKey;
+  };
+
+  // Pre-group bucket origin sums so O-D flow recording avoids O(sources * targets) Map thrashing
+  const bucketDistrictBuf = new Float32Array(odCount);
+  const flushBucketFlows = (
+    originSources: number[],
+    weightArr: Float32Array,
+    distFlow: Float32Array,
+    scale: number
+  ) => {
+    let sumW = 0;
+    for (let s = 0; s < originSources.length; s++) sumW += weightArr[originSources[s]];
+    if (sumW <= 0) return;
+    for (let s = 0; s < originSources.length; s++) {
+      const oIdx = originSources[s];
+      const frac = (weightArr[oIdx] / sumW) * scale;
+      if (frac <= 0) continue;
+      const arr = ensureTileOD(oIdx);
+      for (let d = 0; d < odCount; d++) {
+        if (distFlow[d] > 0.01) arr[d] += distFlow[d] * frac;
+      }
+    }
+  };
+
+  const recordShopFlowsForBucket = (originSources: number[], targets: number[], flows: Float32Array, len: number) => {
+    bucketDistrictBuf.fill(0);
+    const originDKey = registerDistrictTarget(originSources[0]);
+    for (let s = 1; s < originSources.length; s++) registerDistrictTarget(originSources[s]);
+    for (let p = 0; p < len; p++) {
+      const f = flows[p];
+      if (f <= 0.01) continue;
+      const shopIdx = targets[p];
+      const dKey = registerDistrictTarget(shopIdx);
+      bucketDistrictBuf[dKey] += f;
+      if (tiles[shopIdx].zone === 'commercial_hub') {
+        ensureTileOD(shopIdx)[originDKey] += f * 0.55;
+      }
+    }
+    flushBucketFlows(originSources, resWeights, bucketDistrictBuf, 0.35);
+  };
+
+  const recordWorkFlowsForBucket = (
+    originSources: number[],
+    targets: number[],
+    flows: Float32Array,
+    len: number,
+    classIdx?: number
+  ) => {
+    bucketDistrictBuf.fill(0);
+    const originDKey = registerDistrictTarget(originSources[0]);
+    for (let s = 1; s < originSources.length; s++) registerDistrictTarget(originSources[s]);
+    for (let p = 0; p < len; p++) {
+      const f = flows[p];
+      if (f <= 0.01) continue;
+      const jobIdx = targets[p];
+      const dKey = registerDistrictTarget(jobIdx);
+      bucketDistrictBuf[dKey] += f;
+      const jobZone = tiles[jobIdx].zone;
+      if (jobZone === 'commercial_hub') {
+        ensureTileOD(jobIdx)[originDKey] += f * 0.25;
+      } else if (jobZone === 'eco_industry') {
+        ensureTileOD(jobIdx)[originDKey] += f * 0.15;
+      }
+    }
+    const origArr = classIdx !== undefined ? resByClass[classIdx] : resWeights;
+    flushBucketFlows(originSources, origArr, bucketDistrictBuf, 1.0);
+  };
 
   const shoppersField = projectConservedHuffField(
     world,
@@ -1230,6 +1524,7 @@ export function stepMobility(world: WorldState): void {
       outsideAttr: 1.0,
       decay: WORK_COMMUTE_HUFF_DECAY,
       out: workersField,
+      maxCapRatio: 0.9,
       classMatched: {
         originByClass: resByClass,
         targetCapByClass: jobCapForWorker,
@@ -1238,8 +1533,13 @@ export function stepMobility(world: WorldState): void {
         targets: jobSources,
         outsideAttr: 0.9,
         decay: WORK_COMMUTE_HUFF_DECAY,
+        maxCapRatio: 0.9,
+        onFlow: recordWorkFlowsForBucket,
       },
-    }
+    },
+    undefined,
+    1.15,
+    recordShopFlowsForBucket
   );
   const jobsField = projectConservedHuffField(
     world,
@@ -1259,7 +1559,9 @@ export function stepMobility(world: WorldState): void {
       targets: resSources,
       outsideAttr: 0.9,
       decay: WORK_COMMUTE_HUFF_DECAY,
-    }
+      maxCapRatio: 0.85,
+    },
+    0.85
   );
   reachableShoppers.set(shoppersField);
   reachableJobs.set(jobsField);
@@ -1715,25 +2017,188 @@ export function stepMobility(world: WorldState): void {
     }
   }
 
-  // Two-pass incremental shortest-time road assignment (50% + 50% Wardrop equilibrium):
-  // Pass 1 loads 50% of trips onto the road network using prevTraffic; Pass 2 recomputes
-  // time-weighted routes with the updated congestion so parallel bridges & bypasses share load evenly!
+  // Two-pass incremental shortest-time road assignment (50% + 50% Wardrop equilibrium)
+  // aligned with the converged capacity-capped, class-matched Huff O-D matrix:
+  // - green_res, mixed_use & eco_arcology split car trips across the actual job & retail districts they commute/shop to
+  // - commercial_hub & eco_industry distribute customer/freight trips across real shopper/buyer districts & border links
+  // - Pass 1 loads 50% using prevTraffic; Pass 2 recomputes routes on midTraffic so parallel bridges/bypasses balance evenly!
   if (completeStreets.length > 0 && carTrips.length > 0) {
+    // Seed multi-buyer Eco-Industry freight O-D weights across commercial hubs & regional border export links
+    if (indSources.length > 0 && (shopSources.length > 0 || borderFreightLinks.length > 0)) {
+      const buyerDistrictCap = new Map<number, { cap: number; anchorIdx: number; cx: number; cy: number }>();
+      for (let k = 0; k < shopSources.length; k++) {
+        const sIdx = shopSources[k];
+        const dKey = odKeyOf(sIdx);
+        const cap = Math.max(20, retailCapWeights[sIdx] || 40);
+        const prev = buyerDistrictCap.get(dKey);
+        if (!prev) {
+          buyerDistrictCap.set(dKey, { cap, anchorIdx: sIdx, cx: sIdx % size, cy: Math.floor(sIdx / size) });
+        } else {
+          prev.cap += cap;
+        }
+        let tSet = districtTargets.get(dKey);
+        if (!tSet) {
+          tSet = new Set<number>();
+          districtTargets.set(dKey, tSet);
+        }
+        tSet.add(sIdx);
+      }
+      for (let k = 0; k < borderFreightLinks.length; k++) {
+        const bIdx = borderFreightLinks[k];
+        const dKey = odKeyOf(bIdx);
+        const prev = buyerDistrictCap.get(dKey);
+        if (!prev) {
+          buyerDistrictCap.set(dKey, { cap: 75, anchorIdx: bIdx, cx: bIdx % size, cy: Math.floor(bIdx / size) });
+        } else {
+          prev.cap += 75;
+        }
+        let tSet = districtTargets.get(dKey);
+        if (!tSet) {
+          tSet = new Set<number>();
+          districtTargets.set(dKey, tSet);
+        }
+        tSet.add(bIdx);
+      }
+
+      for (let m = 0; m < indSources.length; m++) {
+        const indIdx = indSources[m];
+        const ix = indIdx % size;
+        const iy = Math.floor(indIdx / size);
+        const od = ensureTileOD(indIdx);
+        for (const [dKey, info] of buyerDistrictCap.entries()) {
+          const d = Math.abs(info.cx - ix) + Math.abs(info.cy - iy);
+          if (d > size * 0.95) continue;
+          od[dKey] += (info.cap / Math.pow(d + 4, 1.15)) * 1.4;
+        }
+      }
+    }
+
+    // Build normalized per-origin legs (top 4 destination districts per tile, capped to top 12 districts citywide)
+    const rawDistrictVol = new Map<number, number>();
+    const rawLegsByOrigin = new Map<number, Array<{ dKey: number; legFlow: number }>>();
+
+    for (const trip of carTrips) {
+      const od = tileOD.get(trip.idx);
+      if (!od) continue;
+      let totalW = 0;
+      for (let d = 0; d < odCount; d++) totalW += od[d];
+      if (totalW <= 0) continue;
+
+      const pairs: Array<[number, number]> = [];
+      const minW = totalW * 0.05;
+      for (let d = 0; d < odCount; d++) {
+        if (od[d] >= minW) pairs.push([d, od[d]]);
+      }
+      if (pairs.length === 0) continue;
+      pairs.sort((a, b) => b[1] - a[1]);
+      const sorted = pairs.length > 4 ? pairs.slice(0, 4) : pairs;
+
+      let topSum = 0;
+      for (let k = 0; k < sorted.length; k++) topSum += sorted[k][1];
+      const legs: Array<{ dKey: number; legFlow: number }> = [];
+      for (let k = 0; k < sorted.length; k++) {
+        const [dKey, w] = sorted[k];
+        const legFlow = trip.flow * (w / topSum);
+        legs.push({ dKey, legFlow });
+        rawDistrictVol.set(dKey, (rawDistrictVol.get(dKey) ?? 0) + legFlow);
+      }
+      rawLegsByOrigin.set(trip.idx, legs);
+    }
+
+    const MAX_OD_DISTRICTS = 12;
+    const keptDistricts = new Set<number>(
+      Array.from(rawDistrictVol.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, MAX_OD_DISTRICTS)
+        .map(([dKey]) => dKey)
+    );
+    const keptList = Array.from(keptDistricts);
+    const remapDistrict = (dKey: number): number => {
+      if (keptDistricts.has(dKey) || keptList.length === 0) return dKey;
+      const dx = dKey % odCols;
+      const dy = Math.floor(dKey / odCols);
+      let best = keptList[0];
+      let bestDist = Infinity;
+      for (let k = 0; k < keptList.length; k++) {
+        const kd = keptList[k];
+        const dist = Math.abs((kd % odCols) - dx) + Math.abs(Math.floor(kd / odCols) - dy);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = kd;
+        }
+      }
+      return best;
+    };
+
+    const legsByDistrict = new Map<number, Array<{ originIdx: number; legFlow: number }>>();
+    for (const [originIdx, legs] of rawLegsByOrigin.entries()) {
+      for (let k = 0; k < legs.length; k++) {
+        const targetKey = remapDistrict(legs[k].dKey);
+        if (!districtTargets.has(targetKey)) continue;
+        let arr = legsByDistrict.get(targetKey);
+        if (!arr) {
+          arr = [];
+          legsByDistrict.set(targetKey, arr);
+        }
+        arr.push({ originIdx, legFlow: legs[k].legFlow });
+      }
+    }
+
     const routeCarPass = (trafficSnapshot: Float32Array, share: number, targetBuf: Float32Array) => {
-      const roadMaxMin = Math.max(48, Math.round(size * 0.9));
-      const roadSecMin = Math.max(44, Math.round(size * 0.82));
+      const roadMaxMin = Math.max(48, Math.round(size * 0.95));
+      const roadSecMin = Math.max(44, Math.round(size * 0.85));
       const maxRouteSteps = Math.max(36, size);
-      const roadJobGraph =
-        jobSources.length > 0 ? computeRoadTimeGraph(world, jobSources, trafficSnapshot, roadMaxMin) : null;
-      const roadShopGraph =
-        shopSources.length > 0 ? computeRoadTimeGraph(world, shopSources, trafficSnapshot, roadSecMin) : null;
-      const roadResGraph =
-        resSources.length > 0 ? computeRoadTimeGraph(world, resSources, trafficSnapshot, roadSecMin) : null;
+      const routedOrigin = new Uint8Array(count);
+
+      // Primary pass: route every origin along shortest-time roads to its converged Huff O-D destination districts
+      for (const [dKey, legs] of legsByDistrict.entries()) {
+        const targetSet = districtTargets.get(dKey);
+        if (!targetSet || targetSet.size === 0) continue;
+        const { parent } = computeRoadTimeGraph(world, Array.from(targetSet), trafficSnapshot, roadMaxMin);
+        for (let l = 0; l < legs.length; l++) {
+          const { originIdx, legFlow } = legs[l];
+          let cur = parent[originIdx];
+          let steps = 0;
+          let hitRoad = false;
+          while (cur !== -1 && steps < maxRouteSteps) {
+            const ct = tiles[cur];
+            if (ct.network === 'complete_street' || ct.sharedStreet) {
+              targetBuf[cur] += legFlow * share;
+              hitRoad = true;
+            }
+            cur = parent[cur];
+            steps++;
+          }
+          if (hitRoad) routedOrigin[originIdx] = 1;
+        }
+      }
+
+      // Fallback for outer car-sprawl suburbs (>18m beyond Huff cutoff) or unrouted lots
+      let roadJobGraph: { dist: Float32Array; parent: Int32Array } | null = null;
+      let roadShopGraph: { dist: Float32Array; parent: Int32Array } | null = null;
+      let roadResGraph: { dist: Float32Array; parent: Int32Array } | null = null;
+      let builtFallbacks = false;
 
       for (const trip of carTrips) {
         const { idx: i, zone, x, y, cars, flow } = trip;
+        if (routedOrigin[i]) continue;
+
+        if (!builtFallbacks) {
+          builtFallbacks = true;
+          roadJobGraph =
+            jobSources.length > 0 ? computeRoadTimeGraph(world, jobSources, trafficSnapshot, roadMaxMin) : null;
+          roadShopGraph =
+            shopSources.length > 0 ? computeRoadTimeGraph(world, shopSources, trafficSnapshot, roadSecMin) : null;
+          roadResGraph =
+            resSources.length > 0 ? computeRoadTimeGraph(world, resSources, trafficSnapshot, roadSecMin) : null;
+        }
+
         let parentMap: Int32Array | null = null;
-        if (zone === 'green_res' && roadJobGraph && roadJobGraph.parent[i] !== -1) {
+        if (
+          (zone === 'green_res' || zone === 'mixed_use' || tiles[i].infra === 'eco_arcology') &&
+          roadJobGraph &&
+          roadJobGraph.parent[i] !== -1
+        ) {
           parentMap = roadJobGraph.parent;
         } else if (zone === 'eco_industry') {
           if (roadShopGraph && roadShopGraph.parent[i] !== -1) parentMap = roadShopGraph.parent;
@@ -2173,11 +2638,23 @@ export function queryTileRoutes(world: WorldState, originIdx: number): RouteQuer
     const outboundCommuters = Math.round(originTile.population * 0.68 * jobFill);
 
     const candidates: Array<{ idx: number; score: number; mins: number }> = [];
+    const originW = originTile.infra === 'eco_arcology' ? 0 : getTileWealth(originTile);
     for (let i = 0; i < tiles.length; i++) {
       if (i === originIdx || dist[i] >= 18 || !Number.isFinite(dist[i])) continue;
       const jobs = effectiveTileJobs(tiles[i]);
       if (jobs > 0) {
-        candidates.push({ idx: i, score: jobs * invWorkHuff(dist[i]), mins: dist[i] });
+        let classWeight = 1.0;
+        if (originW > 0) {
+          const [s0, s1, s2] = getTileJobClassSplit(tiles[i]);
+          const matchShare =
+            originW === 1
+              ? s0 + s1 * 0.15
+              : originW === 2
+                ? s1 + s0 * 0.35 + s2 * 0.25
+                : s2 + s1 * 0.2;
+          classWeight = Math.max(0.08, matchShare);
+        }
+        candidates.push({ idx: i, score: jobs * classWeight * invWorkHuff(dist[i]), mins: dist[i] });
       }
     }
     candidates.sort((a, b) => b.score - a.score);
