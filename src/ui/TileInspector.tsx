@@ -66,6 +66,7 @@ export function TileInspector() {
     gentrificationRisk,
     neighborWealthFriction,
     streetTraffic,
+    freightTraffic,
     stopRidership,
     stopCapacity,
     routeQuery,
@@ -716,7 +717,9 @@ export function TileInspector() {
           <div className="meter-header">
             <span>Street Traffic ({trafficLevel})</span>
             <span className="mono" style={{ color: streetTraffic >= 75 ? '#dc2626' : undefined }}>
-              {Math.round(streetTraffic)} cars/hr
+              {freightTraffic >= 1
+                ? `${Math.round(streetTraffic)} veh/hr (${Math.max(0, Math.round(streetTraffic - freightTraffic))} cars · ${Math.round(freightTraffic)} trucks)`
+                : `${Math.round(streetTraffic)} cars/hr`}
             </span>
           </div>
           <div className="meter-track">

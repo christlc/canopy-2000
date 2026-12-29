@@ -560,7 +560,8 @@ export interface WorldState {
   landValue: Float32Array;
   gentrificationRisk: Float32Array; // 0..100 displacement pressure on §/§§ lots
   neighborWealthFriction: Float32Array; // 0..100 affluent NIMBY friction near § or dilapidated lots
-  streetTraffic: Float32Array; // per-tile street car volume (0..160)
+  streetTraffic: Float32Array; // per-tile total street vehicle volume (cars + freight trucks, 0..160)
+  freightTraffic: Float32Array; // per-tile freight truck volume (subset of streetTraffic, 0..160)
   stopRidership: Float32Array; // per-stop daily riders
   stopCapacity: Float32Array; // per-stop effective capacity
   // Tile structured entities

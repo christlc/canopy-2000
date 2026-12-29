@@ -1542,6 +1542,7 @@ export function stepMobility(world: WorldState): void {
   world.metrics.regionalConnections = Math.min(6, edgeConnections);
 
   const prevTraffic = new Float32Array(world.streetTraffic);
+  const prevFreightTraffic = new Float32Array(world.freightTraffic);
   const graphCtx = buildMultimodalGraphCtx(world);
   const dailyTimes = computeMultimodalTimes(world, dailySources, 20, graphCtx);
   const jobTimes = computeMultimodalTimes(world, jobSources, 20, graphCtx);
@@ -2008,6 +2009,7 @@ export function stepMobility(world: WorldState): void {
   world.stopRidership.fill(0);
   world.stopCapacity.fill(0);
   world.streetTraffic.fill(0);
+  world.freightTraffic.fill(0);
 
   const stops: number[] = [];
   const completeStreets: number[] = [];
@@ -2076,7 +2078,15 @@ export function stepMobility(world: WorldState): void {
   }
 
   // Distribute transit riders to nearest operational stop and collect active car trips for two-pass Wardrop routing
-  const carTrips: Array<{ idx: number; zone: WorldState['tiles'][number]['zone']; x: number; y: number; cars: number; flow: number }> = [];
+  const carTrips: Array<{
+    idx: number;
+    zone: WorldState['tiles'][number]['zone'];
+    x: number;
+    y: number;
+    cars: number;
+    flow: number;
+    freightShare: number;
+  }> = [];
 
   for (let i = 0; i < count; i++) {
     const t = tiles[i];
@@ -2123,7 +2133,8 @@ export function stepMobility(world: WorldState): void {
         (world.metrics.carPct / 100) * (1.28 - reach15Min[i] / 145)
       );
       const cars = activity * localCarShare * 0.92 + freightAdd;
-      carTrips.push({ idx: i, zone: t.zone, x, y, cars, flow: cars * 0.42 });
+      const freightShare = cars > 0 ? Math.min(1, freightAdd / cars) : 0;
+      carTrips.push({ idx: i, zone: t.zone, x, y, cars, flow: cars * 0.42, freightShare });
     }
   }
 
@@ -2185,7 +2196,7 @@ export function stepMobility(world: WorldState): void {
 
     // Build normalized per-origin legs (top 4 destination districts per tile, capped to top 12 districts citywide)
     const rawDistrictVol = new Map<number, number>();
-    const rawLegsByOrigin = new Map<number, Array<{ dKey: number; legFlow: number }>>();
+    const rawLegsByOrigin = new Map<number, Array<{ dKey: number; legFlow: number; freightShare: number }>>();
 
     for (const trip of carTrips) {
       const od = tileOD.get(trip.idx);
@@ -2205,11 +2216,11 @@ export function stepMobility(world: WorldState): void {
 
       let topSum = 0;
       for (let k = 0; k < sorted.length; k++) topSum += sorted[k][1];
-      const legs: Array<{ dKey: number; legFlow: number }> = [];
+      const legs: Array<{ dKey: number; legFlow: number; freightShare: number }> = [];
       for (let k = 0; k < sorted.length; k++) {
         const [dKey, w] = sorted[k];
         const legFlow = trip.flow * (w / topSum);
-        legs.push({ dKey, legFlow });
+        legs.push({ dKey, legFlow, freightShare: trip.freightShare });
         rawDistrictVol.set(dKey, (rawDistrictVol.get(dKey) ?? 0) + legFlow);
       }
       rawLegsByOrigin.set(trip.idx, legs);
@@ -2240,7 +2251,7 @@ export function stepMobility(world: WorldState): void {
       return best;
     };
 
-    const legsByDistrict = new Map<number, Array<{ originIdx: number; legFlow: number }>>();
+    const legsByDistrict = new Map<number, Array<{ originIdx: number; legFlow: number; freightShare: number }>>();
     for (const [originIdx, legs] of rawLegsByOrigin.entries()) {
       for (let k = 0; k < legs.length; k++) {
         const targetKey = remapDistrict(legs[k].dKey);
@@ -2250,7 +2261,7 @@ export function stepMobility(world: WorldState): void {
           arr = [];
           legsByDistrict.set(targetKey, arr);
         }
-        arr.push({ originIdx, legFlow: legs[k].legFlow });
+        arr.push({ originIdx, legFlow: legs[k].legFlow, freightShare: legs[k].freightShare });
       }
     }
 
@@ -2305,7 +2316,9 @@ export function stepMobility(world: WorldState): void {
       originIdx: number,
       flowAmt: number,
       maxRouteSteps: number,
-      targetBuf: Float32Array
+      targetBuf: Float32Array,
+      freightFlowAmt = 0,
+      freightBuf?: Float32Array
     ): { hitRoad: boolean; endIdx: number } => {
       let cur = parent[originIdx];
       let last = originIdx;
@@ -2316,6 +2329,9 @@ export function stepMobility(world: WorldState): void {
         const ct = tiles[cur];
         if (ct.network === 'complete_street' || ct.sharedStreet) {
           targetBuf[cur] += flowAmt;
+          if (freightBuf && freightFlowAmt > 0) {
+            freightBuf[cur] += freightFlowAmt;
+          }
           hitRoad = true;
         }
         cur = parent[cur];
@@ -2324,7 +2340,12 @@ export function stepMobility(world: WorldState): void {
       return { hitRoad, endIdx: last };
     };
 
-    const routeCarPass = (trafficSnapshot: Float32Array, share: number, targetBuf: Float32Array) => {
+    const routeCarPass = (
+      trafficSnapshot: Float32Array,
+      share: number,
+      targetBuf: Float32Array,
+      freightTargetBuf: Float32Array
+    ) => {
       const roadMaxMin = Math.max(48, Math.round(size * 0.95));
       const roadSecMin = Math.max(44, Math.round(size * 0.85));
       const maxRouteSteps = Math.max(36, size);
@@ -2345,7 +2366,7 @@ export function stepMobility(world: WorldState): void {
         );
         const destHasTransit = districtHasRapidTransit.has(dKey);
         for (let l = 0; l < legs.length; l++) {
-          const { originIdx, legFlow } = legs[l];
+          const { originIdx, legFlow, freightShare } = legs[l];
           const ot = tiles[originIdx];
           const isCommuterOrigin =
             ot.zone === 'green_res' || ot.zone === 'mixed_use' || ot.infra === 'eco_arcology';
@@ -2391,7 +2412,15 @@ export function stepMobility(world: WorldState): void {
             continue;
           }
 
-          const res = traceRoadFlow(parent, originIdx, legFlow * share, maxRouteSteps, targetBuf);
+          const res = traceRoadFlow(
+            parent,
+            originIdx,
+            legFlow * share,
+            maxRouteSteps,
+            targetBuf,
+            legFlow * freightShare * share,
+            freightTargetBuf
+          );
           if (res.hitRoad) routedOrigin[originIdx] = 1;
         }
       }
@@ -2403,7 +2432,7 @@ export function stepMobility(world: WorldState): void {
       let builtFallbacks = false;
 
       for (const trip of carTrips) {
-        const { idx: i, zone, x, y, cars, flow } = trip;
+        const { idx: i, zone, x, y, cars, flow, freightShare } = trip;
         if (routedOrigin[i]) continue;
 
         if (!builtFallbacks) {
@@ -2468,7 +2497,15 @@ export function stepMobility(world: WorldState): void {
               totalParkRide += prRiders;
             }
           } else {
-            const res = traceRoadFlow(parentMap, i, flow * share, maxRouteSteps, targetBuf);
+            const res = traceRoadFlow(
+              parentMap,
+              i,
+              flow * share,
+              maxRouteSteps,
+              targetBuf,
+              flow * freightShare * share,
+              freightTargetBuf
+            );
             if (res.hitRoad) routedTiles = 1;
           }
         }
@@ -2483,7 +2520,9 @@ export function stepMobility(world: WorldState): void {
               if (!inBounds(nx, ny, size)) continue;
               const nIdx = idxOf(nx, ny, size);
               if (tiles[nIdx].network === 'complete_street' || tiles[nIdx].sharedStreet) {
-                targetBuf[nIdx] += ((cars * (3 - dist)) / 4.2) * share;
+                const spill = ((cars * (3 - dist)) / 4.2) * share;
+                targetBuf[nIdx] += spill;
+                if (freightShare > 0) freightTargetBuf[nIdx] += spill * freightShare;
               }
             }
           }
@@ -2492,7 +2531,8 @@ export function stepMobility(world: WorldState): void {
     };
 
     const pass1Buf = new Float32Array(count);
-    routeCarPass(prevTraffic, 0.5, pass1Buf);
+    const pass1FreightBuf = new Float32Array(count);
+    routeCarPass(prevTraffic, 0.5, pass1Buf, pass1FreightBuf);
 
     // Build mid-tick congestion estimate reflecting Pass 1 choices (projected to full-load scale)
     const midTraffic = new Float32Array(count);
@@ -2501,9 +2541,10 @@ export function stepMobility(world: WorldState): void {
       const prev = prevTraffic[stIdx] ?? 0;
       midTraffic[stIdx] = prev > 0 ? Math.min(160, p1Full * 0.72 + prev * 0.28) : Math.min(160, p1Full);
       world.streetTraffic[stIdx] += pass1Buf[stIdx];
+      world.freightTraffic[stIdx] += pass1FreightBuf[stIdx];
     }
 
-    routeCarPass(midTraffic, 0.5, world.streetTraffic);
+    routeCarPass(midTraffic, 0.5, world.streetTraffic, world.freightTraffic);
 
     // Add Park & Ride boardings into edge station ridership so hubs reflect real suburban transfer load
     for (let s = 0; s < parkRideStations.length; s++) {
@@ -2596,6 +2637,10 @@ export function stepMobility(world: WorldState): void {
     const prev = prevTraffic[stIdx] ?? 0;
     const blended = prev > 0 ? raw * 0.65 + prev * 0.35 : raw;
     world.streetTraffic[stIdx] = Math.min(160, Math.round(blended));
+    const rawFreight = world.freightTraffic[stIdx];
+    const prevFreight = prevFreightTraffic[stIdx] ?? 0;
+    const blendedFreight = prevFreight > 0 ? rawFreight * 0.65 + prevFreight * 0.35 : rawFreight;
+    world.freightTraffic[stIdx] = Math.min(world.streetTraffic[stIdx], Math.round(blendedFreight));
     trafficSum += world.streetTraffic[stIdx];
     if (world.streetTraffic[stIdx] >= 75) {
       congestedStreets++;
@@ -3430,7 +3475,11 @@ export function queryTileRoutes(world: WorldState, originIdx: number): RouteQuer
     const onBusCorridor = busCorridor[originIdx] === 1;
     const tileRoadTraffic = world.streetTraffic[originIdx] ?? 0;
     const isDrivableStreet = originTile.network === 'complete_street' || Boolean(originTile.sharedStreet);
-    const maxMultimodalFlows = isDrivableStreet && tileRoadTraffic >= 4 ? 2 : 3;
+    const tileFreightTraffic = isDrivableStreet
+      ? Math.min(tileRoadTraffic, Math.round(world.freightTraffic?.[originIdx] ?? 0))
+      : 0;
+    const passengerCarLoad = Math.max(0, Math.round(tileRoadTraffic - tileFreightTraffic));
+    const maxMultimodalFlows = isDrivableStreet && passengerCarLoad >= 4 ? 2 : 3;
 
     // First pass: strictly opposite-branch through-routes (no U-turns at originIdx!)
     for (const h of nearHomes) {
@@ -3442,16 +3491,16 @@ export function queryTileRoutes(world: WorldState, originIdx: number): RouteQuer
       const toOrigin = reconstructPath(parent, originIdx, h.idx).reverse();
       const fromOrigin = reconstructPath(parent, originIdx, j.idx);
       if (toOrigin.length < 2 || fromOrigin.length < 2) continue;
-      usedJobs.add(j.idx);
       const fullPath = [...toOrigin, ...fromOrigin.slice(1)];
       let mode = classifyRouteMode(world, fullPath, busCorridor);
       if (originTile.network === 'tram_avenue' && !originTile.sharedStreet) mode = 'tram';
       else if (originTile.network === 'bike_greenway') mode = 'bike';
       else if (isDrivableStreet && onBusCorridor && commuteFlows === 0) mode = 'bus';
-      const riders =
-        mode === 'car'
-          ? Math.max(4, Math.round(tileRoadTraffic))
-          : Math.max(8, Math.round((tiles[h.idx].population + tileRoadTraffic) * 0.4));
+      // Defer passenger 'car' routes to the dedicated opposite-branch Car block below so cars aren't
+      // duplicated or fabricated on pure-freight corridors!
+      if (mode === 'car') continue;
+      usedJobs.add(j.idx);
+      const riders = Math.max(8, Math.round((tiles[h.idx].population + tileRoadTraffic) * 0.4));
       commuteTotal += riders;
       commuteFlows++;
       routes.push({
@@ -3465,11 +3514,11 @@ export function queryTileRoutes(world: WorldState, originIdx: number): RouteQuer
       });
     }
 
-    // Dead-end cul-de-sac fallback ONLY if no opposite-branch pair existed at all
+    // Dead-end cul-de-sac fallback ONLY if a home or job directly fronts this dead-end tile
     if (commuteFlows === 0 && nearHomes.length > 0 && nearJobs.length > 0) {
       const h = nearHomes[0];
       const j = nearJobs.find((cand) => cand.idx !== h.idx);
-      if (j) {
+      if (j && (h.mins <= 3.5 || j.mins <= 3.5)) {
         const toOrigin = reconstructPath(parent, originIdx, h.idx).reverse();
         const fromOrigin = reconstructPath(parent, originIdx, j.idx);
         if (toOrigin.length >= 2 && fromOrigin.length >= 2) {
@@ -3478,16 +3527,87 @@ export function queryTileRoutes(world: WorldState, originIdx: number): RouteQuer
           if (originTile.network === 'tram_avenue' && !originTile.sharedStreet) mode = 'tram';
           else if (originTile.network === 'bike_greenway') mode = 'bike';
           else if (isDrivableStreet && onBusCorridor) mode = 'bus';
-          const riders = Math.max(8, Math.round((tiles[h.idx].population + tileRoadTraffic) * 0.4));
-          commuteTotal += riders;
-          commuteFlows++;
+          if (mode !== 'car') {
+            const riders = Math.max(8, Math.round((tiles[h.idx].population + tileRoadTraffic) * 0.4));
+            commuteTotal += riders;
+            commuteFlows++;
+            routes.push({
+              fromIdx: h.idx,
+              toIdx: j.idx,
+              mode,
+              purpose: 'commute',
+              riders,
+              minutes: Math.round((h.mins + j.mins) * 10) / 10,
+              path: fullPath,
+            });
+          }
+        }
+      }
+    }
+
+    // Compute corridor Freight delivery flow on Complete Streets & Cargo Tramways using exact per-tile
+    // routed freightTraffic so industrial trucks aren't double-counted as passenger Cars in Route Query!
+    let freightTotal = 0;
+    const isFreightCorridor =
+      originTile.network === 'complete_street' ||
+      originTile.network === 'tram_avenue' ||
+      Boolean(originTile.sharedStreet);
+    if (isFreightCorridor) {
+      const fMaxMin = Math.max(48, Math.round(size * 0.95));
+      const fGraph = computeFreightGraph(world, [originIdx], world.streetTraffic, fMaxMin);
+      const fBranch = computeBranchRoots(fGraph.parent, originIdx);
+      const suppliers: Array<{ idx: number; mins: number; branch: number }> = [];
+      const buyers: Array<{ idx: number; mins: number; branch: number }> = [];
+      for (let i = 0; i < tiles.length; i++) {
+        const d = fGraph.dist[i];
+        const b = fBranch[i];
+        if (i === originIdx || b === -1 || !Number.isFinite(d)) continue;
+        const t = tiles[i];
+        if (t.zone === 'eco_industry' && t.tier > 0 && !t.flooded) {
+          suppliers.push({ idx: i, mins: d, branch: b });
+        }
+        if (((t.zone === 'commercial_hub' || t.zone === 'mixed_use') && t.tier > 0 && !t.flooded) || isBorderFreight(i)) {
+          buyers.push({ idx: i, mins: d, branch: b });
+        }
+      }
+      suppliers.sort((a, b) => a.mins - b.mins);
+      buyers.sort((a, b) => a.mins - b.mins);
+
+      let chosenSupplier: (typeof suppliers)[number] | null = null;
+      let chosenBuyer: (typeof buyers)[number] | null = null;
+      for (const s of suppliers.slice(0, 8)) {
+        const b = buyers.find((cand) => cand.idx !== s.idx && cand.branch !== s.branch);
+        if (b) {
+          chosenSupplier = s;
+          chosenBuyer = b;
+          break;
+        }
+      }
+      if (!chosenSupplier && suppliers.length > 0 && buyers.length > 0) {
+        const s0 = suppliers[0];
+        const b0 = buyers.find((cand) => cand.idx !== s0.idx) ?? null;
+        if (b0 && (tileFreightTraffic >= 2 || s0.mins <= 3.5 || b0.mins <= 3.5)) {
+          chosenSupplier = s0;
+          chosenBuyer = b0;
+        }
+      }
+
+      if (chosenSupplier && chosenBuyer && chosenSupplier.idx !== chosenBuyer.idx) {
+        const toOrigin = reconstructPath(fGraph.parent, originIdx, chosenSupplier.idx).reverse();
+        const fromOrigin = reconstructPath(fGraph.parent, originIdx, chosenBuyer.idx);
+        if (toOrigin.length >= 2 && fromOrigin.length >= 2) {
+          const fullPath = [...toOrigin, ...fromOrigin.slice(1)];
+          freightTotal =
+            isDrivableStreet && tileFreightTraffic > 0
+              ? tileFreightTraffic
+              : Math.max(6, Math.round(tiles[chosenSupplier.idx].tier * 7));
           routes.push({
-            fromIdx: h.idx,
-            toIdx: j.idx,
-            mode,
-            purpose: 'commute',
-            riders,
-            minutes: Math.round((h.mins + j.mins) * 10) / 10,
+            fromIdx: chosenSupplier.idx,
+            toIdx: chosenBuyer.idx,
+            mode: 'freight',
+            purpose: 'freight',
+            riders: freightTotal,
+            minutes: Math.round((chosenSupplier.mins + chosenBuyer.mins) * 10) / 10,
             path: fullPath,
           });
         }
@@ -3495,8 +3615,9 @@ export function queryTileRoutes(world: WorldState, originIdx: number): RouteQuer
     }
 
     // Dedicated Car through-corridor trace on active Complete Streets & bridges:
-    // finds the highest car-generating Origin -> Destination pair passing THROUGH originIdx from opposite sides!
-    if (isDrivableStreet && tileRoadTraffic >= 4 && !routes.some((r) => r.mode === 'car')) {
+    // subtract exact routed freightTraffic so pure-freight corridors don't fabricate passenger cars,
+    // and pair the highest car-generating Origin -> Destination across opposite sides of originIdx!
+    if (isDrivableStreet && passengerCarLoad >= 4 && !routes.some((r) => r.mode === 'car')) {
       const rGraph = computeRoadTimeGraph(
         world,
         [originIdx],
@@ -3559,7 +3680,7 @@ export function queryTileRoutes(world: WorldState, originIdx: number): RouteQuer
         const fromOrigin = reconstructPath(rGraph.parent, originIdx, bestPair.d.idx);
         if (toOrigin.length >= 2 && fromOrigin.length >= 2) {
           const fullPath = [...toOrigin, ...fromOrigin.slice(1)];
-          const carRiders = Math.max(4, Math.round(tileRoadTraffic));
+          const carRiders = Math.max(4, passengerCarLoad);
           commuteTotal += carRiders;
           routes.push({
             fromIdx: bestPair.o.idx,
@@ -3568,66 +3689,6 @@ export function queryTileRoutes(world: WorldState, originIdx: number): RouteQuer
             purpose: 'commute',
             riders: carRiders,
             minutes: Math.round((bestPair.o.mins + bestPair.d.mins) * 10) / 10,
-            path: fullPath,
-          });
-        }
-      }
-    }
-
-    // Include corridor Freight delivery flow on Complete Streets & Cargo Tramways linking factories to opposite-side buyers/border
-    let freightTotal = 0;
-    const isFreightCorridor =
-      originTile.network === 'complete_street' ||
-      originTile.network === 'tram_avenue' ||
-      Boolean(originTile.sharedStreet);
-    if (isFreightCorridor) {
-      const fGraph = computeFreightGraph(world, [originIdx], world.streetTraffic, 24);
-      const fBranch = computeBranchRoots(fGraph.parent, originIdx);
-      const suppliers: Array<{ idx: number; mins: number; branch: number }> = [];
-      const buyers: Array<{ idx: number; mins: number; branch: number }> = [];
-      for (let i = 0; i < tiles.length; i++) {
-        const d = fGraph.dist[i];
-        const b = fBranch[i];
-        if (i === originIdx || b === -1 || d >= 20 || !Number.isFinite(d)) continue;
-        const t = tiles[i];
-        if (t.zone === 'eco_industry' && t.tier > 0 && !t.flooded) {
-          suppliers.push({ idx: i, mins: d, branch: b });
-        }
-        if (((t.zone === 'commercial_hub' || t.zone === 'mixed_use') && t.tier > 0 && !t.flooded) || isBorderFreight(i)) {
-          buyers.push({ idx: i, mins: d, branch: b });
-        }
-      }
-      suppliers.sort((a, b) => a.mins - b.mins);
-      buyers.sort((a, b) => a.mins - b.mins);
-
-      let chosenSupplier: (typeof suppliers)[number] | null = null;
-      let chosenBuyer: (typeof buyers)[number] | null = null;
-      for (const s of suppliers.slice(0, 8)) {
-        const b = buyers.find((cand) => cand.idx !== s.idx && cand.branch !== s.branch);
-        if (b) {
-          chosenSupplier = s;
-          chosenBuyer = b;
-          break;
-        }
-      }
-      if (!chosenSupplier && suppliers.length > 0 && buyers.length > 0) {
-        chosenSupplier = suppliers[0];
-        chosenBuyer = buyers.find((cand) => cand.idx !== chosenSupplier!.idx) ?? null;
-      }
-
-      if (chosenSupplier && chosenBuyer && chosenSupplier.idx !== chosenBuyer.idx) {
-        const toOrigin = reconstructPath(fGraph.parent, originIdx, chosenSupplier.idx).reverse();
-        const fromOrigin = reconstructPath(fGraph.parent, originIdx, chosenBuyer.idx);
-        if (toOrigin.length >= 2 && fromOrigin.length >= 2) {
-          const fullPath = [...toOrigin, ...fromOrigin.slice(1)];
-          freightTotal = Math.max(6, Math.round(tiles[chosenSupplier.idx].tier * 7));
-          routes.push({
-            fromIdx: chosenSupplier.idx,
-            toIdx: chosenBuyer.idx,
-            mode: 'freight',
-            purpose: 'freight',
-            riders: freightTotal,
-            minutes: Math.round((chosenSupplier.mins + chosenBuyer.mins) * 10) / 10,
             path: fullPath,
           });
         }

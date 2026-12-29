@@ -930,6 +930,7 @@ export function getSelectedTileEntity(state: GameStoreState) {
     gentrificationRisk: state.world.gentrificationRisk[idx],
     neighborWealthFriction: state.world.neighborWealthFriction[idx],
     streetTraffic: state.world.streetTraffic[idx],
+    freightTraffic: state.world.freightTraffic[idx],
     stopRidership: state.world.stopRidership[idx],
     stopCapacity: state.world.stopCapacity[idx],
     routeQuery: queryTileRoutes(state.world, idx),

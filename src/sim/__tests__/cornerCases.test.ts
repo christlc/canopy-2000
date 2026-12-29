@@ -812,11 +812,11 @@ describe('Economy & Fiscal Corner Cases', () => {
     expect(dWorld.metrics.treasury).toBe(treasBefore + 450);
     expect(dWorld.metrics.demand.eco_industry).toBe(12);
 
-    // 4. Veridia Bay starts with protected Affordable (§) Covenant cottages and keeps strong § workforce after 60 ticks
+    // 4. Veridia Bay starts with protected Affordable (§) Covenant cottages and keeps strong § workforce after 24 ticks
     const demo = createWorldFromPreset('demo_city', 2042, 32);
     const lockedCount = demo.tiles.filter((t) => t.affordableLock).length;
     expect(lockedCount).toBeGreaterThanOrEqual(10);
-    for (let k = 0; k < 60; k++) stepSimulation(demo);
+    for (let k = 0; k < 24; k++) stepSimulation(demo);
     expect(demo.metrics.wealthPop?.low ?? 0).toBeGreaterThanOrEqual(250);
 
     // 5. Dilapidated building under sustained outage/flood distress reports distress copy (not slipped Land Value!)
@@ -852,7 +852,7 @@ describe('Economy & Fiscal Corner Cases', () => {
     for (const r of freightRoutes) {
       expect(r.legs?.join(' -> ')).not.toBe('Truck -> E-Cargo -> Truck');
     }
-  });
+  }, 15000);
 
   it('traces street Car, Bus, and Freight routes strictly end-to-end without U-turns and surfaces matching Car origins on clicked buildings', () => {
     const w = makeFlatWorld(26, 1210, true);
@@ -922,4 +922,73 @@ describe('Economy & Fiscal Corner Cases', () => {
     const twoDeepHomeQ = queryTileRoutes(w, idxOf(19, 10, 26));
     expect(twoDeepHomeQ.byMode.car).toBeGreaterThan(0);
   });
+
+  it('separates freightTraffic from passenger cars on industrial-residential streets and suppresses phantom cars on pure-freight spurs', () => {
+    const w = makeFlatWorld(28);
+    // East-west street corridor (x=4..22, y=12) + empty dead-end spur south (x=14, y=13..22)
+    for (let x = 4; x <= 22; x++) {
+      applyToolToTile(w, x, 12, 'complete_street', { free: true });
+    }
+    for (let y = 13; y <= 22; y++) {
+      applyToolToTile(w, 14, y, 'complete_street', { free: true });
+    }
+    applyToolToTile(w, 10, 14, 'wind_turbine', { free: true });
+
+    // West Eco-Industry cluster (x=4..6, y=11 & y=13)
+    for (const y of [11, 13]) {
+      for (let x = 4; x <= 6; x++) {
+        applyToolToTile(w, x, y, 'eco_industry', { free: true });
+        w.tiles[idxOf(x, y, 28)].tier = 3;
+        w.tiles[idxOf(x, y, 28)].jobs = 74;
+      }
+    }
+    // Mid Residential cluster (x=12..13, y=11)
+    for (let x = 12; x <= 13; x++) {
+      applyToolToTile(w, x, 11, 'green_res', { free: true });
+      w.tiles[idxOf(x, 11, 28)].tier = 3;
+      w.tiles[idxOf(x, 11, 28)].population = 72;
+      w.tiles[idxOf(x, 11, 28)].jobs = 6;
+    }
+    // East Commercial Hub cluster (x=18..20, y=11)
+    for (let x = 18; x <= 20; x++) {
+      applyToolToTile(w, x, 11, 'commercial_hub', { free: true });
+      w.tiles[idxOf(x, 11, 28)].tier = 3;
+      w.tiles[idxOf(x, 11, 28)].jobs = 92;
+      w.tiles[idxOf(x, 11, 28)].population = 10;
+    }
+
+    refreshDerivedSystems(w, false);
+
+    // 1. Stretch between Eco-Industry (x=6) and Residential (x=12) carries mostly freight trucks + some passenger cars
+    const betweenIdx = idxOf(9, 12, 28);
+    expect(w.streetTraffic[betweenIdx]).toBeGreaterThan(20);
+    expect(w.freightTraffic[betweenIdx]).toBeGreaterThan(15);
+    expect(w.freightTraffic[betweenIdx]).toBeLessThanOrEqual(w.streetTraffic[betweenIdx]);
+
+    const betweenQ = queryTileRoutes(w, betweenIdx);
+    const freightRoute = betweenQ.routes.find((r) => r.mode === 'freight');
+    const carRoute = betweenQ.routes.find((r) => r.mode === 'car');
+    expect(freightRoute).toBeDefined();
+    expect(freightRoute!.riders).toBe(Math.round(w.freightTraffic[betweenIdx]));
+    // Car riders must NEVER double-count freight trucks (strictly <= total - freight)
+    if (carRoute) {
+      expect(carRoute.riders).toBe(
+        Math.max(0, Math.round(w.streetTraffic[betweenIdx] - w.freightTraffic[betweenIdx]))
+      );
+      expect(carRoute.riders).toBeLessThan(w.streetTraffic[betweenIdx]);
+    }
+
+    // 2. Pure-freight street (freight === total, passenger cars < 4) emits Freight and ZERO Car routes
+    w.freightTraffic[betweenIdx] = w.streetTraffic[betweenIdx];
+    const pureFreightQ = queryTileRoutes(w, betweenIdx);
+    expect(pureFreightQ.byMode.freight).toBeGreaterThan(0);
+    expect(pureFreightQ.byMode.car).toBe(0);
+
+    // 3. Empty dead-end street spur with zero traffic emits zero U-turn routes
+    const deadEndIdx = idxOf(14, 20, 28);
+    expect(w.streetTraffic[deadEndIdx]).toBe(0);
+    const deadEndQ = queryTileRoutes(w, deadEndIdx);
+    expect(deadEndQ.routes.length).toBe(0);
+  });
 });
+

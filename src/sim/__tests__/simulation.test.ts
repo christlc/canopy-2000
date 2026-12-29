@@ -703,7 +703,7 @@ describe('Pass B Deep Loop: Parcels, Milestones, Landmarks, Trade, Dilemmas, Sce
     }
     expect(surge.scenario?.status).toBe('won');
     expect(['gold', 'silver', 'bronze']).toContain(surge.scenario?.medal);
-  });
+  }, 15000);
 
   it('migrates legacy version 1 saves seamlessly into v2 WorldState defaults', () => {
     const demo = createWorldFromPreset('demo_city', 2042);

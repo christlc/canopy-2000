@@ -223,6 +223,7 @@ export function createEmptyWorld(
     gentrificationRisk: new Float32Array(count),
     neighborWealthFriction: new Float32Array(count),
     streetTraffic: new Float32Array(count),
+    freightTraffic: new Float32Array(count),
     stopRidership: new Float32Array(count),
     stopCapacity: new Float32Array(count),
     tiles,
@@ -1099,6 +1100,7 @@ export function cloneWorld(world: WorldState): WorldState {
   copy.gentrificationRisk.set(world.gentrificationRisk);
   copy.neighborWealthFriction.set(world.neighborWealthFriction);
   copy.streetTraffic.set(world.streetTraffic);
+  copy.freightTraffic.set(world.freightTraffic);
   copy.stopRidership.set(world.stopRidership);
   copy.stopCapacity.set(world.stopCapacity);
   copy.corridors = world.corridors.map((c) => ({ ...c, path: [...c.path] }));
