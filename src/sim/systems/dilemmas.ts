@@ -181,8 +181,33 @@ export function stepDilemmas(world: WorldState): void {
     return;
   }
 
-  const isEligible = (d: DilemmaEvent) =>
-    !d.options.some((opt) => opt.enableOrdinance && world.ordinances[opt.enableOrdinance]);
+  const hasTransitStops = world.tiles.some(
+    (t) =>
+      t.infra === 'bus_stop' ||
+      t.infra === 'tram_stop' ||
+      t.infra === 'metro_station' ||
+      t.infra === 'ferry_pier'
+  );
+  const pop = world.metrics.population;
+  const rentPressure = world.metrics.rentPressure ?? 0;
+  const affordability = world.metrics.affordabilityScore ?? 80;
+  const highWealthPop = world.metrics.wealthPop?.high ?? 0;
+
+  const isEligible = (d: DilemmaEvent) => {
+    if (d.options.some((opt) => opt.enableOrdinance && world.ordinances[opt.enableOrdinance])) {
+      return false;
+    }
+    if (d.id === 'fare_free_trial') {
+      return hasTransitStops || pop >= 180;
+    }
+    if (d.id === 'tenant_land_trust') {
+      return pop >= 200 && (rentPressure >= 55 || affordability <= 65);
+    }
+    if (d.id === 'luxury_speculation_boom') {
+      return pop >= 350 && (highWealthPop > 0 || rentPressure >= 68);
+    }
+    return true;
+  };
 
   const unseen = DILEMMA_CATALOG.filter((d) => !world.dilemmaHistory.includes(d.id) && isEligible(d));
   const fallback = DILEMMA_CATALOG.filter(isEligible);

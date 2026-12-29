@@ -268,7 +268,7 @@ export function TileInspector() {
               >
                 {civicInfo.networkConnected ? 'Connected' : 'Walk-in Only'}
                 <span className="stat-box-sub">
-                  {civicInfo.networkConnected ? 'Uses transit/streets' : 'Add street/transit'}
+                  {civicInfo.networkConnected ? 'Transit & streets' : 'Link street/stop'}
                 </span>
               </div>
             </div>
@@ -659,6 +659,9 @@ function DistrictSignPin({ x, y }: { x: number; y: number }) {
     setDraft(existing?.name ?? '');
   }, [x, y, existing?.name]);
 
+  const trimmed = draft.trim();
+  const canSubmit = trimmed.length > 0 && trimmed !== existing?.name;
+
   return (
     <div className="stat-box" style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
       <span className="stat-box-label">Neighborhood District Sign</span>
@@ -671,7 +674,7 @@ function DistrictSignPin({ x, y }: { x: number; y: number }) {
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') setDistrictSign(x, y, draft);
+            if (e.key === 'Enter' && canSubmit) setDistrictSign(x, y, trimmed);
           }}
           style={{
             flex: 1,
@@ -688,10 +691,25 @@ function DistrictSignPin({ x, y }: { x: number; y: number }) {
           id="btn-pin-district"
           className="action-btn primary"
           style={{ padding: '4px 8px', fontSize: 11 }}
-          onClick={() => setDistrictSign(x, y, draft)}
+          disabled={!canSubmit}
+          onClick={() => setDistrictSign(x, y, trimmed)}
         >
-          {draft.trim() ? 'Pin' : 'Clear'}
+          {existing ? 'Update' : 'Pin'}
         </button>
+        {existing && (
+          <button
+            id="btn-clear-district"
+            className="action-btn"
+            style={{ padding: '4px 7px', fontSize: 11 }}
+            onClick={() => {
+              setDraft('');
+              setDistrictSign(x, y, '');
+            }}
+            title="Remove this district sign"
+          >
+            Clear
+          </button>
+        )}
       </div>
     </div>
   );

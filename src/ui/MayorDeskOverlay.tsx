@@ -65,8 +65,7 @@ export function MayorDeskOverlay({ onStopFollow, onCycleFollow }: MayorDeskOverl
   const showPumpDispatch =
     world.activeEvent === 'cloudburst' ||
     world.activeEvent === 'storm_surge' ||
-    world.metrics.floodedTiles > 0 ||
-    world.metrics.spongeCapacityPct < 75;
+    world.metrics.floodedTiles > 0;
   const showGridDispatch = world.metrics.brownoutRatio > 0.05;
   const hasEmergency = showCoolingDispatch || showPumpDispatch || showGridDispatch;
   const inTerraform = Boolean(world.terraformMode);

@@ -495,7 +495,7 @@ export function validateToolPlacement(
   }
 
   // Prevent unnatural sheer-cliff road snapping across 2+ terrace drops (Δelev = 1 auto-ramps cleanly!)
-  if (isNetworkTool(tool)) {
+  if (isNetworkTool(tool) || tool === 'bus_stop' || tool === 'tram_stop') {
     for (const [dx, dy] of CARDINAL_DIRS) {
       const nx = x + dx;
       const ny = y + dy;
@@ -511,6 +511,22 @@ export function validateToolPlacement(
         };
       }
     }
+  }
+
+  // Require Bus Stops to sit on Complete Streets and Tram Stops on Tramways (or upgrading a Bus Stop)
+  if (!free && tool === 'bus_stop' && tile.network !== 'complete_street' && !tile.sharedStreet) {
+    return {
+      valid: false,
+      cost: 0,
+      reason: 'Place Electric Bus Stop directly on a Complete Street',
+    };
+  }
+  if (!free && tool === 'tram_stop' && tile.network !== 'tram_avenue' && tile.infra !== 'bus_stop') {
+    return {
+      valid: false,
+      cost: 0,
+      reason: 'Place Tram Stop directly on a Grass-Track Tramway (or upgrade a Bus Stop)',
+    };
   }
 
   // Protect existing streets, transit lines, and civic/utility buildings when zoning (especially drag-box zoning)
@@ -535,6 +551,21 @@ export function validateToolPlacement(
       valid: false,
       cost: 0,
       reason: `Tile already has ${TOOL_CATALOG[tile.infra].name} — use Clear/bulldoze first`,
+    };
+  }
+
+  // Protect existing streets and transit lines when placing standalone buildings/utilities/parks
+  if (
+    isInfraTool(tool) &&
+    !free &&
+    tool !== 'bus_stop' &&
+    tool !== 'tram_stop' &&
+    tile.network !== 'none'
+  ) {
+    return {
+      valid: false,
+      cost: 0,
+      reason: `Street or transit line here (${TOOL_CATALOG[tile.network].shortName}) — use Clear/bulldoze first`,
     };
   }
 

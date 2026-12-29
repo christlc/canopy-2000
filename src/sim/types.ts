@@ -576,7 +576,7 @@ export const TOOL_CATALOG: Record<Exclude<ToolId, 'none'>, ToolSpec> = {
   inspect: {
     id: 'inspect',
     name: 'Inspect & Route Query',
-    shortName: 'Query',
+    shortName: 'Inspect',
     category: 'tools',
     cost: 0,
     upkeep: 0,

@@ -317,6 +317,9 @@ export function BuildDock() {
             const t = TOOL_CATALOG[toolId];
             const lockReason = getToolLockReason(world, toolId);
             const locked = Boolean(lockReason);
+            const isFreeTf =
+              Boolean(world.terraformMode) &&
+              (toolId === 'raise_terrain' || toolId === 'lower_terrain');
             return (
               <button
                 key={toolId}
@@ -333,7 +336,12 @@ export function BuildDock() {
                   {locked ? <Lock size={13} /> : renderToolIcon(toolId)}
                 </div>
                 <span className="tool-label">{t.shortName}</span>
-                <span className="tool-cost">{t.cost > 0 ? `§${t.cost}` : 'Free'}</span>
+                <span
+                  className="tool-cost"
+                  style={isFreeTf ? { color: '#0f766e', fontWeight: 700 } : undefined}
+                >
+                  {isFreeTf ? '§0 Free' : t.cost > 0 ? `§${t.cost}` : 'Free'}
+                </span>
               </button>
             );
           })}

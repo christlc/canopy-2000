@@ -23,7 +23,7 @@ import { dispatchEmergencyAction, getEmergencyActionCost, triggerClimateEvent } 
 import { issueGreenBond, repayGreenBond, stepEconomy } from '../systems/economy';
 import { recordAnnualReport, stepCivicChallenge, stepMilestones } from '../systems/milestones';
 import { stepAdvisorsAndFeed } from '../systems/advisors';
-import { DILEMMA_CATALOG, resolveDilemma } from '../systems/dilemmas';
+import { DILEMMA_CATALOG, resolveDilemma, stepDilemmas } from '../systems/dilemmas';
 import { computeCityDiagnostics } from '../systems/diagnostics';
 import { createScenarioWorld, stepScenario } from '../systems/scenarios';
 import { useGameStore } from '../../state/gameStore';
@@ -2212,6 +2212,7 @@ describe('Pass B Deep Loop: Parcels, Milestones, Landmarks, Trade, Dilemmas, Sce
     fresh.elevation.fill(2);
     fresh.metrics.treasury = 5000;
     applyToolToTile(fresh, 6, 6, 'wind_turbine');
+    applyToolToTile(fresh, 7, 6, 'complete_street');
     applyToolToTile(fresh, 7, 6, 'bus_stop');
     const overwriteWind = validateToolPlacement(fresh, 6, 6, 'complete_street');
     expect(overwriteWind.valid).toBe(false);
@@ -2347,6 +2348,73 @@ describe('Pass B Deep Loop: Parcels, Milestones, Landmarks, Trade, Dilemmas, Sce
     expect(coolingInfo!.demandMW).toBe(7);
     expect(coolingInfo!.cooledBlocks).toBeGreaterThanOrEqual(1);
     expect(coolingInfo!.acLoadCutPct).toBe(35);
+  });
+
+  it('protects streets from building overwrites, validates Bus/Tram Stop placement and cliffs, gates late-game dilemmas, and syncs BuildDock category with active tool', () => {
+    const w = createEmptyWorld('coastal_bay', 991, 16);
+    w.elevation.fill(2);
+    w.milestoneTier = 3;
+    w.metrics.treasury = 5000;
+
+    // 1. Standalone buildings/parks cannot silently overwrite existing Complete Streets
+    applyToolToTile(w, 5, 8, 'complete_street');
+    const overwriteRoadWithPark = validateToolPlacement(w, 5, 8, 'sponge_park');
+    expect(overwriteRoadWithPark.valid).toBe(false);
+    expect(overwriteRoadWithPark.reason).toContain('Street or transit line');
+    const overwriteRoadWithClinic = validateToolPlacement(w, 5, 8, 'cooling_clinic');
+    expect(overwriteRoadWithClinic.valid).toBe(false);
+
+    // 2. Bus Stops require Complete Streets & steep slopes (Δelev >= 2) are blocked
+    const offStreetBus = validateToolPlacement(w, 9, 8, 'bus_stop');
+    expect(offStreetBus.valid).toBe(false);
+    expect(offStreetBus.reason).toContain('Complete Street');
+
+    const onStreetBus = validateToolPlacement(w, 5, 8, 'bus_stop');
+    expect(onStreetBus.valid).toBe(true);
+    applyToolToTile(w, 5, 8, 'bus_stop');
+
+    // Upgrading an existing Bus Stop to a Tram Stop remains valid; off-tramway Tram Stop is blocked
+    expect(validateToolPlacement(w, 5, 8, 'tram_stop').valid).toBe(true);
+    expect(validateToolPlacement(w, 9, 8, 'tram_stop').valid).toBe(false);
+
+    // Steep cliff beside a street blocks Bus Stop placement even if tile has street
+    w.elevation[idxOf(6, 8, 16)] = 4; // Δelev = 2 from (5,8) L2
+    w.tiles[idxOf(6, 8, 16)].network = 'complete_street';
+    const cliffBus = validateToolPlacement(w, 6, 8, 'bus_stop');
+    expect(cliffBus.valid).toBe(false);
+    expect(cliffBus.reason).toContain('Slope too steep');
+
+    // 3. Late-game dilemmas do not fire in a small 120-pop starter town with 0 affluent residents
+    const starter = createEmptyWorld('river_delta', 992, 16);
+    starter.metrics.population = 120;
+    starter.metrics.rentPressure = 42;
+    starter.metrics.affordabilityScore = 82;
+    starter.metrics.wealthPop = { low: 100, mid: 20, high: 0 };
+    const seen = new Set<string>();
+    for (let k = 0; k < 20; k++) {
+      starter.dilemmaCooldownTicks = 0;
+      starter.activeDilemma = null;
+      starter.clock.day = (k % 15) + 1;
+      stepDilemmas(starter);
+      const picked = starter.activeDilemma as { id: string } | null;
+      if (picked) {
+        seen.add(picked.id);
+        starter.dilemmaHistory.push(picked.id);
+      }
+    }
+    expect(seen.has('luxury_speculation_boom')).toBe(false);
+    expect(seen.has('tenant_land_trust')).toBe(false);
+    expect(seen.has('fare_free_trial')).toBe(false);
+
+    // 4. BuildDock activeCategory stays aligned with activeTool on loadPreset, setTool, and launchScenario
+    useGameStore.getState().loadPreset('coastal_bay', 701, 32, { terraformMode: false });
+    expect(useGameStore.getState().activeTool).toBe('inspect');
+    expect(useGameStore.getState().activeCategory).toBe('tools');
+    useGameStore.getState().setTool('mixed_use');
+    expect(useGameStore.getState().activeCategory).toBe('zones');
+    useGameStore.getState().launchScenario('harbor_surge');
+    expect(useGameStore.getState().activeTool).toBe('inspect');
+    expect(useGameStore.getState().activeCategory).toBe('tools');
   });
 });
 

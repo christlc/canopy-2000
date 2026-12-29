@@ -378,11 +378,16 @@ export function CivicDrawer() {
                     <div
                       id="budget-wealth-tax-share"
                       className="ledger-row"
-                      style={{ fontSize: 9.5, color: 'var(--ink-muted)', paddingTop: 1 }}
+                      style={{ fontSize: 9.5, color: 'var(--ink-muted)', paddingTop: 1, gap: 6, alignItems: 'baseline' }}
                     >
-                      <span>By Class</span>
-                      <span className="mono">
-                        § {ledger.wealthTaxRev.low} · §§ {ledger.wealthTaxRev.mid} · §§§ {ledger.wealthTaxRev.high}
+                      <span style={{ whiteSpace: 'nowrap' }}>By Class</span>
+                      <span
+                        className="mono"
+                        style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: '0 5px' }}
+                      >
+                        <span style={{ whiteSpace: 'nowrap' }}>§ {ledger.wealthTaxRev.low}</span>
+                        <span style={{ whiteSpace: 'nowrap' }}>§§ {ledger.wealthTaxRev.mid}</span>
+                        <span style={{ whiteSpace: 'nowrap' }}>§§§ {ledger.wealthTaxRev.high}</span>
                       </span>
                     </div>
                   )}
