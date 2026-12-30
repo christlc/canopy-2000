@@ -1104,6 +1104,8 @@ describe('Pass B Deep Loop: Parcels, Milestones, Landmarks, Trade, Dilemmas, Sce
     applyToolToTile(w, 6, 8, 'sponge_park', { free: true });
     applyToolToTile(w, 6, 6, 'mixed_use', { free: true });
     applyToolToTile(w, 7, 6, 'mixed_use', { free: true });
+    applyToolToTile(w, 10, 6, 'eco_industry', { free: true });
+    w.tiles[idxOf(10, 6, 14)].tier = 1;
     w.tiles[idxOf(6, 6, 14)].tier = 2;
     w.tiles[idxOf(7, 6, 14)].tier = 2;
     w.tiles[idxOf(6, 6, 14)].growthProgress = 99;
@@ -1922,12 +1924,14 @@ describe('Pass B Deep Loop: Parcels, Milestones, Landmarks, Trade, Dilemmas, Sce
     paceBase.transitScore[pIdx] = 65;
     paceBase.customerAccess[pIdx] = 75;
     paceBase.jobAccess[pIdx] = 75;
+    paceBase.goodsAccess[pIdx] = 60;
     paceBase.thermalComfort[pIdx] = 0.8;
     const paceStab = deserializeWorld(serializeWorld(paceBase));
     paceStab.reach15Min[pIdx] = 80;
     paceStab.transitScore[pIdx] = 65;
     paceStab.customerAccess[pIdx] = 75;
     paceStab.jobAccess[pIdx] = 75;
+    paceStab.goodsAccess[pIdx] = 60;
     paceStab.thermalComfort[pIdx] = 0.8;
     paceStab.ordinances.rent_stabilization = true;
     stepGrowth(paceBase);
@@ -2042,14 +2046,14 @@ describe('Pass B Deep Loop: Parcels, Milestones, Landmarks, Trade, Dilemmas, Sce
     }
   });
 
-  it('requires goodsAccess >= 20 for Tier 2-4 commercial_hub upgrades and unblocks via Street, Cargo Tramway, or Plaza-off-freight', () => {
+  it('requires goodsAccess >= 20 for Tier 2-4 commercial_hub and Tier 3-4 mixed_use upgrades, unblocking via Street, Cargo Tramway, or Plaza-off-freight', () => {
     const w = createEmptyWorld('river_delta', 808, 18);
     w.elevation.fill(2);
     applyToolToTile(w, 1, 1, 'wind_turbine', { free: true });
     applyToolToTile(w, 2, 1, 'battery_bank', { free: true });
     w.metrics.batteryStoredMWh = 200;
 
-    // Pure-bikeway commercial core with abundant shoppers, Metro, Eco-School, and parks — zero freight access!
+    // Pure-bikeway core with abundant shoppers, Metro, Eco-School, and parks — zero freight access!
     for (let x = 4; x <= 11; x++) {
       applyToolToTile(w, x, 8, 'bike_greenway', { free: true });
     }
@@ -2072,29 +2076,42 @@ describe('Pass B Deep Loop: Parcels, Milestones, Landmarks, Trade, Dilemmas, Sce
     applyToolToTile(w, 8, 7, 'commercial_hub', { free: true });
     w.tiles[commIdx].tier = 1;
     w.tiles[commIdx].growthProgress = 99;
+    const mixedIdx = idxOf(7, 7, 18);
+    applyToolToTile(w, 7, 7, 'mixed_use', { free: true });
+    w.tiles[mixedIdx].tier = 1;
+    w.tiles[mixedIdx].growthProgress = 99;
     refreshDerivedSystems(w, true);
     stepGrowth(w);
 
-    // Tier 2 blocked by missing goods delivery despite strong shoppers & transit
+    // Commercial Tier 2 blocked by missing goods delivery, while Mixed-Use Tier 1->2 still succeeds on pure Bikeway
     expect(w.goodsAccess[commIdx]).toBe(0);
     expect(w.customerAccess[commIdx]).toBeGreaterThanOrEqual(36);
     expect(w.tiles[commIdx].tier).toBe(1);
     expect(w.tiles[commIdx].bottlenecks?.some((b) => b.includes('Needs goods delivery'))).toBe(true);
+    expect(w.tiles[mixedIdx].tier).toBe(2);
 
-    // Tier 3 and Tier 4 are also blocked when goodsAccess < 20
+    // Mixed-Use Tier 2->3 and Commercial Tier 2->3 & 3->4 are blocked when goodsAccess < 20
+    w.tiles[mixedIdx].growthProgress = 99;
     w.tiles[commIdx].tier = 2;
     w.tiles[commIdx].growthProgress = 99;
     stepGrowth(w);
+    expect(w.tiles[mixedIdx].tier).toBe(2);
+    expect(w.tiles[mixedIdx].bottlenecks?.some((b) => b.includes('Needs goods delivery') && b.includes('Tier 3'))).toBe(true);
     expect(w.tiles[commIdx].tier).toBe(2);
     expect(w.tiles[commIdx].bottlenecks?.some((b) => b.includes('Needs goods delivery') && b.includes('Tier 3'))).toBe(true);
 
+    w.tiles[mixedIdx].tier = 3;
+    w.tiles[mixedIdx].growthProgress = 99;
     w.tiles[commIdx].tier = 3;
     w.tiles[commIdx].growthProgress = 99;
     stepGrowth(w);
+    expect(w.tiles[mixedIdx].tier).toBe(3);
+    expect(w.tiles[mixedIdx].bottlenecks?.some((b) => b.includes('Needs goods delivery') && b.includes('Tier 4'))).toBe(true);
     expect(w.tiles[commIdx].tier).toBe(3);
     expect(w.tiles[commIdx].bottlenecks?.some((b) => b.includes('Needs goods delivery') && b.includes('Tier 4'))).toBe(true);
 
-    // Connect a Pedestrian Plaza at (8,8) off a Complete Street freight corridor linked to Eco-Industry -> unblocks!
+    // Connect Pedestrian Plazas at (7,8)-(8,8) off a Complete Street freight corridor linked to Eco-Industry -> unblocks!
+    applyToolToTile(w, 7, 8, 'pedestrian_plaza', { free: true });
     applyToolToTile(w, 8, 8, 'pedestrian_plaza', { free: true });
     for (let x = 9; x <= 14; x++) {
       applyToolToTile(w, x, 8, 'complete_street', { free: true });
@@ -2104,10 +2121,14 @@ describe('Pass B Deep Loop: Parcels, Milestones, Landmarks, Trade, Dilemmas, Sce
 
     w.tiles[commIdx].tier = 1;
     w.tiles[commIdx].growthProgress = 99;
+    w.tiles[mixedIdx].tier = 2;
+    w.tiles[mixedIdx].growthProgress = 99;
     refreshDerivedSystems(w, false);
     stepGrowth(w);
     expect(w.goodsAccess[commIdx]).toBeGreaterThanOrEqual(20);
+    expect(w.goodsAccess[mixedIdx]).toBeGreaterThanOrEqual(20);
     expect(w.tiles[commIdx].tier).toBe(2);
+    expect(w.tiles[mixedIdx].tier).toBe(3);
 
     // Also unblocks Tier 3 -> Tier 4 when Plaza-off-freight delivers goods
     applyToolToTile(w, 5, 9, 'mixed_use', { free: true });

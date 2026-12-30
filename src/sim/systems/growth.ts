@@ -719,7 +719,7 @@ export function stepGrowth(world: WorldState): void {
           : t.zone === 'green_res'
             ? jobsAcc >= 48 && servAcc >= 42
             : t.zone === 'mixed_use'
-              ? Math.max(cust, jobsAcc) >= 44
+              ? Math.max(cust, jobsAcc) >= 44 && goodsAcc >= 20
               : t.zone === 'eco_industry'
                 ? freightAcc >= 48 && workerAcc >= 40
                 : true;
@@ -727,7 +727,7 @@ export function stepGrowth(world: WorldState): void {
         t.zone === 'commercial_hub'
           ? cust >= 68 && goodsAcc >= 20
           : t.zone === 'mixed_use'
-            ? cust >= 60
+            ? cust >= 60 && goodsAcc >= 20
             : true;
 
       const needsReach2 = t.zone === 'eco_industry' ? 24 : 34;
@@ -795,8 +795,8 @@ export function stepGrowth(world: WorldState): void {
           if (t.zone === 'commercial_hub' && cust < 54) {
             blockers.push(`Needs stronger customer footfall (${Math.floor(cust)}/54) via Transit/Plaza for Tier 3`);
           }
-          if (t.zone === 'commercial_hub' && goodsAcc < 20) {
-            blockers.push(`Needs goods delivery (${Math.floor(goodsAcc)}/20) — link Commercial via Street, Cargo Tramway, or Plaza to freight for Tier 3`);
+          if ((t.zone === 'commercial_hub' || t.zone === 'mixed_use') && goodsAcc < 20) {
+            blockers.push(`Needs goods delivery (${Math.floor(goodsAcc)}/20) — link via Street, Cargo Tramway, or Plaza to freight for Tier 3`);
           }
           if (t.zone === 'green_res' && jobsAcc < 48) {
             blockers.push(`Needs stronger Job access (${Math.floor(jobsAcc)}/48) for Tier 3`);
@@ -832,8 +832,8 @@ export function stepGrowth(world: WorldState): void {
           if (t.zone === 'commercial_hub' && cust < 68) {
             blockers.push(`Needs peak customer footfall (${Math.floor(cust)}/68) via Rapid Transit for Tier 4`);
           }
-          if (t.zone === 'commercial_hub' && goodsAcc < 20) {
-            blockers.push(`Needs goods delivery (${Math.floor(goodsAcc)}/20) — link Commercial via Street, Cargo Tramway, or Plaza to freight for Tier 4`);
+          if ((t.zone === 'commercial_hub' || t.zone === 'mixed_use') && goodsAcc < 20) {
+            blockers.push(`Needs goods delivery (${Math.floor(goodsAcc)}/20) — link via Street, Cargo Tramway, or Plaza to freight for Tier 4`);
           }
           if (t.zone === 'mixed_use' && cust < 60) {
             blockers.push(`Needs strong customer access (${Math.floor(cust)}/60) for Tier 4`);
