@@ -16,7 +16,13 @@ import { createWorldFromPreset } from '../terrainGen';
 import { refreshDerivedSystems, stepSimulation } from '../engine';
 import { stepMicroclimate } from '../systems/microclimate';
 import { recomputeFlowGraph, stepHydrology } from '../systems/hydrology';
-import { computeIsochrone, inspectCivicTile, queryTileRoutes, stepMobility } from '../systems/mobility';
+import {
+  computeIsochrone,
+  getTramFreightHeadwayMult,
+  inspectCivicTile,
+  queryTileRoutes,
+  stepMobility,
+} from '../systems/mobility';
 import { inspectEnergyTile, stepEnergy } from '../systems/energy';
 import { stepGrowth } from '../systems/growth';
 import { dispatchEmergencyAction, getEmergencyActionCost, triggerClimateEvent } from '../systems/events';
@@ -2695,6 +2701,77 @@ describe('Pass B Deep Loop: Parcels, Milestones, Landmarks, Trade, Dilemmas, Sce
     const busStreetQuery = queryTileRoutes(w, idxOf(10, 20, 48));
     expect(busStreetQuery.byMode.car).toBeGreaterThan(0);
     expect(busStreetQuery.byMode.bus).toBeGreaterThan(0);
+  });
+
+  it('tracks Cargo Tramway freight load, applies a headway congestion soft-cap above 60 units/hr, and splits load across a parallel bypass', () => {
+    // 1. Exact headway multiplier curve: 1.0x up to 60, 1.4x at 100, capped at 1.8x at >= 140
+    expect(getTramFreightHeadwayMult(0)).toBe(1.0);
+    expect(getTramFreightHeadwayMult(60)).toBe(1.0);
+    expect(getTramFreightHeadwayMult(100)).toBeCloseTo(1.4, 5);
+    expect(getTramFreightHeadwayMult(140)).toBeCloseTo(1.8, 5);
+    expect(getTramFreightHeadwayMult(160)).toBeCloseTo(1.8, 5);
+
+    const w = createEmptyWorld('river_delta', 912, 24);
+    w.elevation.fill(2);
+    applyToolToTile(w, 1, 1, 'wind_turbine', { free: true });
+    applyToolToTile(w, 2, 1, 'battery_bank', { free: true });
+    w.metrics.batteryStoredMWh = 200;
+
+    // Single 14-tile Cargo Tramway spine from West Industrial cluster (x=3..5) to East Commercial (x=19)
+    for (let x = 3; x <= 19; x++) {
+      applyToolToTile(w, x, 10, 'tram_avenue', { free: true });
+    }
+    applyToolToTile(w, 19, 9, 'commercial_hub', { free: true });
+    w.tiles[idxOf(19, 9, 24)].tier = 2;
+
+    // Light load: 2 Tier-3 factories (48 units/hr <= 60 cap -> unpenalized 1.0x headway)
+    for (const [fx, fy] of [
+      [3, 9],
+      [4, 9],
+    ] as const) {
+      applyToolToTile(w, fx, fy, 'eco_industry', { free: true });
+      w.tiles[idxOf(fx, fy, 24)].tier = 3;
+    }
+    stepMobility(w);
+    const trunkIdx = idxOf(11, 10, 24);
+    const sampleFactoryIdx = idxOf(3, 9, 24);
+    const commIdx = idxOf(19, 9, 24);
+    const lightLoad = w.tramFreightLoad[trunkIdx];
+    const lightFreightAcc = w.freightAccess[sampleFactoryIdx];
+    const lightGoodsAcc = w.goodsAccess[commIdx];
+    expect(lightLoad).toBe(48);
+    expect(lightFreightAcc).toBeGreaterThan(45);
+
+    // Cram 5 more Tier-3 factories onto the same single tram spine (total 7 * 24 = 168 -> clamped 160)
+    for (const [fx, fy] of [
+      [5, 9],
+      [3, 11],
+      [4, 11],
+      [5, 11],
+      [6, 9],
+    ] as const) {
+      applyToolToTile(w, fx, fy, 'eco_industry', { free: true });
+      w.tiles[idxOf(fx, fy, 24)].tier = 3;
+    }
+    for (let k = 0; k < 4; k++) stepMobility(w);
+    const saturatedLoad = w.tramFreightLoad[trunkIdx];
+    const saturatedFreightAcc = w.freightAccess[sampleFactoryIdx];
+    const saturatedGoodsAcc = w.goodsAccess[commIdx];
+    expect(saturatedLoad).toBeGreaterThanOrEqual(140);
+    expect(saturatedFreightAcc).toBeLessThan(lightFreightAcc - 15);
+    expect(saturatedGoodsAcc).toBeLessThan(lightGoodsAcc - 15);
+
+    // Build a parallel Cargo Tramway bypass 2 tiles south (y=12, x=6..19) -> splits load & relieves congestion!
+    applyToolToTile(w, 6, 11, 'tram_avenue', { free: true });
+    for (let x = 6; x <= 19; x++) {
+      applyToolToTile(w, x, 12, 'tram_avenue', { free: true });
+    }
+    applyToolToTile(w, 19, 11, 'tram_avenue', { free: true });
+    for (let k = 0; k < 5; k++) stepMobility(w);
+    const bypassIdx = idxOf(11, 12, 24);
+    expect(w.tramFreightLoad[bypassIdx]).toBeGreaterThan(30);
+    expect(w.tramFreightLoad[trunkIdx]).toBeLessThan(saturatedLoad - 30);
+    expect(w.freightAccess[sampleFactoryIdx]).toBeGreaterThan(saturatedFreightAcc + 8);
   });
 });
 

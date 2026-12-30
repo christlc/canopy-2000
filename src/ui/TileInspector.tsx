@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Building2, Bus, Route, X, Zap } from 'lucide-react';
 import { TOOL_CATALOG, WEALTH_LABELS, ZONE_MAX_TIER, type CommuteMode, type InfraType } from '../sim/types';
 import { getParcelPrice, isTileInOwnedParcel, parcelCoordsOf } from '../sim/world';
+import { getTramFreightHeadwayMult, TRAM_FREIGHT_SOFT_CAP } from '../sim/systems/mobility';
 import { getSelectedTileEntity, useGameStore } from '../state/gameStore';
 
 const MODE_META: Record<CommuteMode, { label: string; color: string }> = {
@@ -67,6 +68,7 @@ export function TileInspector() {
     neighborWealthFriction,
     streetTraffic,
     freightTraffic,
+    tramFreightLoad,
     stopRidership,
     stopCapacity,
     routeQuery,
@@ -779,6 +781,32 @@ export function TileInspector() {
           </div>
         </div>
       )}
+
+      {tile.network === 'tram_avenue' && tramFreightLoad > 0 && (() => {
+        const headwayMult = getTramFreightHeadwayMult(tramFreightLoad);
+        const loadState =
+          tramFreightLoad >= 110 ? 'Saturated' : tramFreightLoad > TRAM_FREIGHT_SOFT_CAP ? 'Headway Slow' : 'Smooth';
+        return (
+          <div className="meter-row">
+            <div className="meter-header">
+              <span>Cargo Tram Load ({loadState})</span>
+              <span className="mono" style={{ color: tramFreightLoad >= 110 ? '#dc2626' : tramFreightLoad > TRAM_FREIGHT_SOFT_CAP ? '#d97706' : undefined }}>
+                {Math.round(tramFreightLoad)}/{TRAM_FREIGHT_SOFT_CAP} cap
+                {headwayMult > 1.005 ? ` · ${headwayMult.toFixed(2)}× headway` : ''}
+              </span>
+            </div>
+            <div className="meter-track">
+              <div
+                className="meter-bar"
+                style={{
+                  width: `${Math.min(100, Math.round((tramFreightLoad / 140) * 100))}%`,
+                  background: tramFreightLoad >= 110 ? '#dc2626' : tramFreightLoad > TRAM_FREIGHT_SOFT_CAP ? '#d97706' : '#0d9488',
+                }}
+              />
+            </div>
+          </div>
+        );
+      })()}
 
       <div className="inspector-grid">
         <div className="stat-box">

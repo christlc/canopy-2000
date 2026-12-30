@@ -500,10 +500,12 @@ export function computeMultimodalGraph(
       const vTraffic = world.streetTraffic[v] ?? 0;
       const jamDelayMult = vTraffic > 35 ? 1 + Math.min(2.2, ((vTraffic - 35) / 65) * 1.45) : 1.0;
 
-      // Grass-track tram traversal (dedicated right-of-way; only slight intersection friction if shared street is heavily jammed)
+      // Grass-track tram traversal (dedicated right-of-way; slight friction on jammed street crossings or freight-saturated tracks)
       if (uTile.network === 'tram_avenue' && vTile.network === 'tram_avenue') {
         const sharedFriction = vTile.sharedStreet && vTraffic >= 75 ? 1.2 : 1.0;
-        stepCost = Math.min(stepCost, 0.52 * transitOrdinanceMult * sharedFriction);
+        const tramLoad = world.tramFreightLoad?.[v] ?? 0;
+        const cargoHeadway = tramLoad > 75 ? 1.0 + Math.min(0.25, ((tramLoad - 75) / 65) * 0.25) : 1.0;
+        stepCost = Math.min(stepCost, 0.52 * transitOrdinanceMult * sharedFriction * cargoHeadway);
       }
 
       // Active Bus Corridor: cruises at 0.82 min/tile on clear streets, slows sharply when street gridlocks!
@@ -1124,18 +1126,38 @@ function projectConservedHuffField(
   return out;
 }
 
+export const TRAM_FREIGHT_SOFT_CAP = 60;
+export const TRAM_FREIGHT_SATURATION = 140;
+
+/**
+ * Headway congestion multiplier (1.0x .. 1.8x) on Cargo Tramway (`tram_avenue`) tiles
+ * once per-tile freight volume exceeds the soft capacity cap (60 units/hr).
+ */
+export function getTramFreightHeadwayMult(load: number): number {
+  if (load <= TRAM_FREIGHT_SOFT_CAP) return 1.0;
+  return (
+    1.0 +
+    Math.min(
+      0.8,
+      ((load - TRAM_FREIGHT_SOFT_CAP) / (TRAM_FREIGHT_SATURATION - TRAM_FREIGHT_SOFT_CAP)) * 0.8
+    )
+  );
+}
+
 /**
  * Time-weighted end-to-end freight corridor Dijkstra along Complete Streets (slowed up to 3.6x by
- * traffic jams anywhere along the corridor!), dedicated Cargo Tramways (`tram_avenue`, bypassing car jams),
- * paired Electric Ferry Piers, and capped short-range e-cargo-bike last-mile bypasses on Bike Greenways
- * and Pedestrian Plazas (up to 4 consecutive off-road tiles, or 6 tiles via a Bike Hub micro-depot).
+ * traffic jams anywhere along the corridor!), dedicated Cargo Tramways (`tram_avenue`, bypassing car jams
+ * with a headway soft-cap above 60 units/hr), paired Electric Ferry Piers, and capped short-range
+ * e-cargo-bike last-mile bypasses on Bike Greenways and Pedestrian Plazas (up to 4 consecutive off-road
+ * tiles, or 6 tiles via a Bike Hub micro-depot).
  * Used to compute `freightAccess` (factories -> buyers/border) and `goodsAccess` (factories/border -> commercial hubs).
  */
 function computeFreightGraph(
   world: WorldState,
   destinations: number[],
   trafficSnapshot: Float32Array,
-  maxMinutes: number = 34
+  maxMinutes: number = 34,
+  tramLoadSnapshot?: Float32Array
 ): { dist: Float32Array; parent: Int32Array } {
   const { size, tiles } = world;
   const count = size * size;
@@ -1143,6 +1165,7 @@ function computeFreightGraph(
   const parent = new Int32Array(count).fill(-1);
   const offRoadHops = new Uint8Array(count);
   const hubBoosted = new Uint8Array(count);
+  const effectiveTramLoad = tramLoadSnapshot ?? world.tramFreightLoad;
   if (destinations.length === 0) return { dist, parent };
 
   const isFreightLink = (idx: number) => {
@@ -1245,9 +1268,10 @@ function computeFreightGraph(
         const jam = trafficSnapshot[v] ?? 0;
         const reloadPenalty = uIsECargo ? 0.9 : 0;
         if (vTile.network === 'tram_avenue') {
-          // Dedicated light-cargo tramway bypasses car traffic (only slight shared intersection friction)
+          // Dedicated light-cargo tramway bypasses car traffic, with headway soft-cap above 60 units/hr
           const sharedFriction = vTile.sharedStreet && jam >= 75 ? 1.18 : 1.0;
-          stepCost = 0.78 * sharedFriction + reloadPenalty;
+          const tramLoadMult = getTramFreightHeadwayMult(effectiveTramLoad?.[v] ?? 0);
+          stepCost = 0.78 * sharedFriction * tramLoadMult + reloadPenalty;
         } else if (vTile.infra === 'ferry_pier') {
           stepCost = 1.0 + reloadPenalty;
         } else {
@@ -1306,9 +1330,10 @@ export function computeFreightTimeGraph(
   world: WorldState,
   destinations: number[],
   trafficSnapshot: Float32Array,
-  maxMinutes: number = 34
+  maxMinutes: number = 34,
+  tramLoadSnapshot?: Float32Array
 ): Float32Array {
-  return computeFreightGraph(world, destinations, trafficSnapshot, maxMinutes).dist;
+  return computeFreightGraph(world, destinations, trafficSnapshot, maxMinutes, tramLoadSnapshot).dist;
 }
 
 /** Interactive 15-minute isochrone query for a single selected/hovered tile. */
@@ -1681,13 +1706,71 @@ export function stepMobility(world: WorldState): void {
   transitScore.set(tScore);
   world.metrics.busDelayPct = busDelayPct;
 
-  // --- End-to-End Corridor Freight & Goods Supply Graphs ---
+  if (!world.tramFreightLoad || world.tramFreightLoad.length !== count) {
+    world.tramFreightLoad = new Float32Array(count);
+  }
+  const prevTramLoad = new Float32Array(world.tramFreightLoad);
+  world.tramFreightLoad.fill(0);
+
+  // --- End-to-End Corridor Freight & Goods Supply Graphs (with Cargo Tramway Headway Soft-Cap) ---
   // Factories ship to Commercial/Mixed-Use buyers OR map-edge export links along roads (slowed by jams!)
-  // or jam-free Cargo Tramways & Ferry Piers; Commercial receives goods from Eco-Industry or border imports.
+  // or Cargo Tramways (soft-capped at 60 units/hr, ramping to 1.8x headway drag at 140+ so heavy industrial
+  // hubs benefit from parallel tram lines, clear streets, or Ferry splits) & Ferry Piers.
   const freightSinks = [...shopSources, ...borderFreightLinks];
   const goodsSources = [...indSources, ...borderFreightLinks];
-  const freightTimes = computeFreightTimeGraph(world, freightSinks, prevTraffic, 34);
-  const goodsTimes = computeFreightTimeGraph(world, goodsSources, prevTraffic, 32);
+
+  const tramTiles: number[] = [];
+  for (let i = 0; i < count; i++) {
+    if (tiles[i].network === 'tram_avenue' && !tiles[i].flooded) {
+      tramTiles.push(i);
+    }
+  }
+
+  if (tramTiles.length > 0 && indSources.length > 0 && freightSinks.length > 0) {
+    const assignTramFreightPass = (
+      tramSnap: Float32Array,
+      share: number,
+      targetBuf: Float32Array
+    ) => {
+      const fGraph = computeFreightGraph(world, freightSinks, prevTraffic, 34, tramSnap);
+      for (const indIdx of indSources) {
+        const vol = tiles[indIdx].tier * 8 * share;
+        if (vol <= 0 || fGraph.parent[indIdx] === -1) continue;
+        let cur = fGraph.parent[indIdx];
+        let steps = 0;
+        while (cur !== -1 && steps < 64) {
+          if (tiles[cur].network === 'tram_avenue') {
+            targetBuf[cur] += vol;
+          }
+          cur = fGraph.parent[cur];
+          steps++;
+        }
+      }
+    };
+
+    const pass1TramBuf = new Float32Array(count);
+    assignTramFreightPass(prevTramLoad, 0.5, pass1TramBuf);
+
+    const midTramLoad = new Float32Array(count);
+    for (const tIdx of tramTiles) {
+      const p1Full = pass1TramBuf[tIdx] * 2.0;
+      const prev = prevTramLoad[tIdx] ?? 0;
+      midTramLoad[tIdx] = prev > 0 ? Math.min(160, p1Full * 0.72 + prev * 0.28) : Math.min(160, p1Full);
+      world.tramFreightLoad[tIdx] += pass1TramBuf[tIdx];
+    }
+
+    assignTramFreightPass(midTramLoad, 0.5, world.tramFreightLoad);
+
+    for (const tIdx of tramTiles) {
+      const raw = world.tramFreightLoad[tIdx];
+      const prev = prevTramLoad[tIdx] ?? 0;
+      const blended = prev > 0 ? raw * 0.65 + prev * 0.35 : raw;
+      world.tramFreightLoad[tIdx] = Math.min(160, Math.round(blended));
+    }
+  }
+
+  const freightTimes = computeFreightTimeGraph(world, freightSinks, prevTraffic, 34, world.tramFreightLoad);
+  const goodsTimes = computeFreightTimeGraph(world, goodsSources, prevTraffic, 32, world.tramFreightLoad);
 
   // --- Strictly Conserved, Capacity-Capped Class-Matched Huff-Model Allocation ---
   // Single Dijkstra pass per macro-cell + up to 3 lightweight IPF passes so saturated blocks

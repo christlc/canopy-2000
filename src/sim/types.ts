@@ -562,6 +562,7 @@ export interface WorldState {
   neighborWealthFriction: Float32Array; // 0..100 affluent NIMBY friction near § or dilapidated lots
   streetTraffic: Float32Array; // per-tile total street vehicle volume (cars + freight trucks, 0..160)
   freightTraffic: Float32Array; // per-tile freight truck volume (subset of streetTraffic, 0..160)
+  tramFreightLoad: Float32Array; // per-tile Cargo Tramway freight volume (0..160; headway soft-cap at 60)
   stopRidership: Float32Array; // per-stop daily riders
   stopCapacity: Float32Array; // per-stop effective capacity
   // Tile structured entities
