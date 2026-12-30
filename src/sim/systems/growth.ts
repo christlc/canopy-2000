@@ -152,6 +152,7 @@ export function refreshLandValue(world: WorldState): {
     let nuisance = 0;
     let adjTraffic = streetTraffic[i] ?? 0;
     let rawWealthFriction = 0;
+    let poorNeighborFriction = 0;
     let greenBuffer = 0;
 
     for (let dy = -2; dy <= 2; dy++) {
@@ -181,8 +182,13 @@ export function refreshLandValue(world: WorldState): {
         if (manhattan > 0 && manhattan <= 2 && nt.zone !== 'none' && nt.tier > 0) {
           if (nt.dilapidated) {
             rawWealthFriction += manhattan === 1 ? 34 : 20;
+            if (getTileWealth(nt) === 1) {
+              poorNeighborFriction += manhattan === 1 ? 24 : 12;
+            }
           } else if (getTileWealth(nt) === 1) {
-            rawWealthFriction += manhattan === 1 ? 24 : 12;
+            const w = manhattan === 1 ? 24 : 12;
+            rawWealthFriction += w;
+            poorNeighborFriction += w;
           }
         }
       }
@@ -205,15 +211,21 @@ export function refreshLandValue(world: WorldState): {
       0,
       Math.min(100, Math.round((rawWealthFriction - greenBuffer) * cltFrictionMult))
     );
+    const rehabFrictionScore = Math.max(
+      0,
+      Math.min(100, Math.round((poorNeighborFriction - greenBuffer) * cltFrictionMult))
+    );
     const isAffluentBuilt = selfTile.zone !== 'none' && selfTile.tier > 0 && getTileWealth(selfTile) === 3;
-    const isDilapidatedBuilt = selfTile.zone !== 'none' && selfTile.tier > 0 && Boolean(selfTile.dilapidated);
+    const isDilapidatedMidHigh =
+      selfTile.zone !== 'none' && selfTile.tier > 0 && Boolean(selfTile.dilapidated) && getTileWealth(selfTile) >= 2;
     const isLuxuryUndeveloped = selfTile.zone !== 'none' && selfTile.tier === 0 && !selfTile.affordableLock && val >= 72;
     if (isAffluentBuilt) {
       neighborWealthFriction[i] = frictionScore;
       val -= Math.min(18, frictionScore * 0.22);
-    } else if (isDilapidatedBuilt) {
-      neighborWealthFriction[i] = frictionScore;
-      val -= Math.min(8, frictionScore * 0.1);
+    } else if (isDilapidatedMidHigh) {
+      // Only count true § NIMBY clash (not mutual dilapidation with fellow §§/§§§ neighbors) to prevent recovery deadlocks
+      neighborWealthFriction[i] = rehabFrictionScore;
+      val -= Math.min(8, rehabFrictionScore * 0.1);
     } else if (isLuxuryUndeveloped) {
       neighborWealthFriction[i] = frictionScore;
       val -= Math.min(14, frictionScore * 0.18);
@@ -940,10 +952,11 @@ export function stepGrowth(world: WorldState): void {
           } else if (curWealth === 2 && ((t.distressTicks ?? 0) >= 6 || effLV < 40)) {
             targetWealth = 1;
           } else if (
-            effLV >= 60 &&
-            comfort >= 0.45 &&
-            (curWealth >= 2 || midDem > -10) &&
-            (t.distressTicks ?? 0) < 6
+            (curWealth === 2 && (t.distressTicks ?? 0) < 6 && effLV >= 40) ||
+            (effLV >= 60 &&
+              comfort >= 0.45 &&
+              (curWealth >= 2 || midDem > -10) &&
+              (t.distressTicks ?? 0) < 6)
           ) {
             targetWealth = 2;
           } else {
@@ -970,9 +983,10 @@ export function stepGrowth(world: WorldState): void {
         }
       }
 
-      // Rehabilitate dilapidated buildings as soon as outages, heat stress, and NIMBY clashes clear —
-      // even if Land Value rebounded high enough that targetWealth > curWealth!
-      if (t.dilapidated && (t.distressTicks ?? 0) === 0 && friction < 35 && lv >= (curWealth === 2 ? 48 : 30)) {
+      // Rehabilitate dilapidated buildings as soon as outages, heat stress, and true § NIMBY clashes clear
+      // (§ Working lots and mutual-dilapidation §§ clusters no longer deadlock against each other!)
+      const canRehabFriction = curWealth <= 1 || friction < 35;
+      if (t.dilapidated && (t.distressTicks ?? 0) === 0 && canRehabFriction && lv >= (curWealth === 2 ? 48 : 30)) {
         t.dilapidated = false;
       }
 

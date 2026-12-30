@@ -32,13 +32,14 @@ function generateTerracedElevation(
           elevation[idx] = Math.max(1, Math.min(4, Math.floor(h) + 1));
         }
       } else if (preset === 'coastal_bay') {
-        // Curved southern harbor bay with an amphitheater of terraces rising northward
-        const bayCurve = 0.76 + Math.sin(nx * Math.PI) * 0.1 - Math.abs(nx - 0.5) * 0.18;
+        // Curved southern harbor bay dipping into the southern edge of the starting center parcel
+        // so Coastal Bay starts with live waterfront for Ferries, Wetlands & Offshore Wind on Day 1
+        const bayCurve = 0.59 + Math.abs(nx - 0.5) * 0.24 - Math.sin(nx * Math.PI) * 0.04;
         if (ny > bayCurve) {
           elevation[idx] = 0;
         } else {
-          const inland = Math.max(0, (bayCurve - ny) / 0.72);
-          const h = inland * 3.2 + n * 1.5;
+          const inland = Math.max(0, (bayCurve - ny) / 0.58);
+          const h = inland * 3.1 + n * 1.45;
           elevation[idx] = Math.max(1, Math.min(4, Math.floor(h) + 1));
         }
       } else {

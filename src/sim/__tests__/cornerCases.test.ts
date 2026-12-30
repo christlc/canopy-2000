@@ -1345,6 +1345,42 @@ describe('Economy & Fiscal Corner Cases', () => {
     expect(w.metrics.rooftopSolarMW).toBe(0);
     expect(w.metrics.powerGenMW).toBeGreaterThan(215); // 143 Geo + ~75.9 storm-boosted Offshore Wind
   });
+
+  it('breaks mutual-dilapidation 2x2 cluster deadlocks on recovery and gives 64x64 Coastal Bay live starting-parcel coastline', () => {
+    // 1. A 2x2 cluster of dilapidated § Working (wealth=1) homes with zero distress & healthy LV must rehabilitate
+    const w = makeFlatWorld(18, 1230, true);
+    for (let x = 5; x <= 11; x++) applyToolToTile(w, x, 10, 'complete_street', { free: true });
+    for (const [x, y] of [[7, 8], [8, 8], [7, 9], [8, 9]]) {
+      applyToolToTile(w, x, y, 'green_res', { free: true });
+      const t = w.tiles[idxOf(x, y, 18)];
+      t.tier = 3;
+      t.wealth = 1;
+      t.dilapidated = true;
+      t.distressTicks = 0;
+    }
+    refreshDerivedSystems(w, false);
+    stepGrowth(w);
+    for (const [x, y] of [[7, 8], [8, 8], [7, 9], [8, 9]]) {
+      expect(w.tiles[idxOf(x, y, 18)].dilapidated).toBe(false);
+    }
+
+    // 2. Coastal Bay 64x64 starting center parcel includes live bay coastline (water + land) from Day 1
+    const cb = createWorldFromPreset('coastal_bay', 2026, 64, { allParcelsOpen: false, sandboxMode: false });
+    let ownedLand = 0;
+    let ownedWater = 0;
+    for (let y = 0; y < cb.size; y++) {
+      for (let x = 0; x < cb.size; x++) {
+        if (!isTileInOwnedParcel(cb, x, y)) continue;
+        if (cb.elevation[idxOf(x, y, cb.size)] === 0) ownedWater++;
+        else ownedLand++;
+      }
+    }
+    expect(ownedLand).toBeGreaterThanOrEqual(200);
+    expect(ownedWater).toBeGreaterThanOrEqual(40);
+    // Starter wind turbine & battery bank still spawn on dry owned land inside the starting parcel
+    expect(cb.tiles.some((t, i) => t.infra === 'wind_turbine' && cb.elevation[i] > 0)).toBe(true);
+    expect(cb.tiles.some((t, i) => t.infra === 'battery_bank' && cb.elevation[i] > 0)).toBe(true);
+  });
 });
 
 

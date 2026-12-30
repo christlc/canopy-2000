@@ -231,7 +231,17 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     }),
   toggleAutoPauseAlerts: () => set((s) => ({ autoPauseAlerts: !s.autoPauseAlerts })),
   setFollowingAgent: (agent) => set({ followingAgent: agent }),
-  setPendingParcelBuy: (parcel) => set({ pendingParcelBuy: parcel }),
+  setPendingParcelBuy: (parcel) =>
+    set((s) => {
+      if (
+        parcel !== null &&
+        s.world.terraformMode &&
+        (s.activeTool === 'raise_terrain' || s.activeTool === 'lower_terrain')
+      ) {
+        return {};
+      }
+      return { pendingParcelBuy: parcel };
+    }),
   confirmBuyParcel: () => {
     const { world, pendingParcelBuy } = get();
     if (!pendingParcelBuy) return;
@@ -294,6 +304,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       version: s.version + 1,
       activeTool: 'inspect',
       activeCategory: 'tools',
+      pendingParcelBuy: null,
       speed: 1,
       toast: `Founded ${world.cityName}! Day 1 clock started.`,
     }));
@@ -476,6 +487,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set((s) => ({
       version: s.version + 1,
       terrainVersion: result.terrainChanged ? s.terrainVersion + 1 : s.terrainVersion,
+      pendingParcelBuy: null,
       speed: exitedTerraform && s.speed === 0 ? 1 : s.speed,
       undoStack,
       redoStack: [],
@@ -532,6 +544,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set((s) => ({
       version: s.version + 1,
       terrainVersion: terrainChanged ? s.terrainVersion + 1 : s.terrainVersion,
+      pendingParcelBuy: null,
       speed: exitedTerraform && s.speed === 0 ? 1 : s.speed,
       undoStack: [...s.undoStack.slice(-(MAX_HISTORY - 1)), snapshot],
       redoStack: [],
@@ -576,6 +589,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set((s) => ({
       version: s.version + 1,
       terrainVersion: terrainChanged ? s.terrainVersion + 1 : s.terrainVersion,
+      pendingParcelBuy: null,
       speed: exitedTerraform && s.speed === 0 ? 1 : s.speed,
       undoStack: [...s.undoStack.slice(-(MAX_HISTORY - 1)), snapshot],
       redoStack: [],

@@ -487,8 +487,11 @@ export class IsoSceneController {
 
       const tile = this.pickTile(e.clientX, e.clientY);
       if (tile) {
-        // Clicking an unowned expansion parcel with a build tool offers to buy it; Inspect still inspects cleanly
-        if (!isTileInOwnedParcel(this.world, tile.x, tile.y) && this.activeTool !== 'inspect') {
+        // Clicking an unowned expansion parcel with a build tool offers to buy it; Inspect & free Pre-Founding Terraform bypass it
+        const isFreeTerraform =
+          Boolean(this.world.terraformMode) &&
+          (this.activeTool === 'raise_terrain' || this.activeTool === 'lower_terrain');
+        if (!isFreeTerraform && !isTileInOwnedParcel(this.world, tile.x, tile.y) && this.activeTool !== 'inspect') {
           const { px, py } = parcelCoordsOf(this.world, tile.x, tile.y);
           this.callbacks.onUnownedParcelClick?.(px, py);
           return;
