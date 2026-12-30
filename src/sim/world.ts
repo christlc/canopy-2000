@@ -281,6 +281,7 @@ const TOOL_UNLOCK_TIER: Partial<Record<Exclude<ToolId, 'none'>, { tier: number; 
   tram_stop: { tier: 2, label: 'Tier 2: Eco-Town (250 Pop)' },
   ferry_pier: { tier: 2, label: 'Tier 2: Eco-Town (250 Pop)' },
   civic_school: { tier: 2, label: 'Tier 2: Eco-Town (250 Pop)' },
+  geothermal_plant: { tier: 2, label: 'Tier 2: Eco-Town (250 Pop)' },
   metro_station: { tier: 3, label: 'Tier 3: Transit Hub (650 Pop)' },
   district_cooling: { tier: 3, label: 'Tier 3: Transit Hub (650 Pop)' },
 };
@@ -371,10 +372,17 @@ export function getToolTileCost(
   tool: Exclude<ToolId, 'none'>
 ): number {
   const base = TOOL_CATALOG[tool].cost;
-  if (!isNetworkTool(tool) || !inBounds(x, y, world.size)) {
+  if (!inBounds(x, y, world.size)) {
     return base;
   }
-  if (world.elevation[idxOf(x, y, world.size)] === 0) {
+  const isWater = world.elevation[idxOf(x, y, world.size)] === 0;
+  if (isWater && tool === 'wind_turbine') {
+    return 280; // Offshore marine monopile foundation
+  }
+  if (!isNetworkTool(tool)) {
+    return base;
+  }
+  if (isWater) {
     return Math.round(base * BRIDGE_COST_MULT[tool]);
   }
   return base;
@@ -490,10 +498,10 @@ export function validateToolPlacement(
   }
 
   if (elev === 0) {
-    if (isNetworkTool(tool)) {
-      return { valid: true, cost }; // Bridges allowed for streets/bikeways/trams!
+    if (isNetworkTool(tool) || tool === 'wind_turbine') {
+      return { valid: true, cost }; // Bridges & Offshore Wind turbines allowed on water!
     }
-    return { valid: false, cost, reason: 'Cannot build on water (use Ferry Pier or Raise Terrace)' };
+    return { valid: false, cost, reason: 'Cannot build on water (use Wind Turbine, Ferry Pier, or Raise Terrace)' };
   }
 
   // Prevent unnatural sheer-cliff road snapping across 2+ terrace drops (Δelev = 1 auto-ramps cleanly!)

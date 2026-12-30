@@ -2,7 +2,14 @@ import { CARDINAL_DIRS, coordsOf, idxOf, inBounds } from '../world';
 import { DIFFICULTY_PROFILES, TOOL_CATALOG, type WorldState } from '../types';
 
 export interface EnergyTileInfo {
-  kind: 'solar_array' | 'wind_turbine' | 'battery_bank' | 'district_cooling' | 'offshore_tidal_array' | 'eco_arcology';
+  kind:
+    | 'solar_array'
+    | 'wind_turbine'
+    | 'battery_bank'
+    | 'geothermal_plant'
+    | 'district_cooling'
+    | 'offshore_tidal_array'
+    | 'eco_arcology';
   statusLabel: string;
   operational: boolean;
   outputMW: number;
@@ -21,6 +28,12 @@ export interface EnergyTileInfo {
   cooledPop?: number;
   factors: string[];
 }
+
+export const SOLAR_ARRAY_PEAK_MW = 75;
+export const WIND_TURBINE_BASE_MW = 45;
+export const BATTERY_BANK_CAP_MWH = 450;
+export const GEOTHERMAL_BASE_MW = 110;
+export const OFFSHORE_TIDAL_MW = 240;
 
 function computeSolarFactor(world: WorldState): { factor: number; factors: string[] } {
   const { clock, activeEvent } = world;
@@ -54,10 +67,24 @@ function computeSolarFactor(world: WorldState): { factor: number; factors: strin
 
 function computeWindTurbineOutput(
   world: WorldState,
-  idx: number
-): { outputMW: number; coastal: boolean; elevMult: number; stormBoost: number } {
+  idx: number,
+): { outputMW: number; offshore: boolean; coastal: boolean; elevMult: number; stormBoost: number } {
   const { size, elevation, activeEvent } = world;
   const elev = elevation[idx];
+  const stormBoost = activeEvent === 'storm_surge' || activeEvent === 'cloudburst' ? 1.25 : 1.0;
+
+  if (elev === 0) {
+    // Offshore Wind monopile: steady +35% open-water sea breeze without consuming buildable land
+    const elevMult = 1.35;
+    return {
+      outputMW: WIND_TURBINE_BASE_MW * elevMult * stormBoost,
+      offshore: true,
+      coastal: true,
+      elevMult,
+      stormBoost,
+    };
+  }
+
   const { x, y } = coordsOf(idx, size);
   let coastal = false;
   for (const [dx, dy] of CARDINAL_DIRS) {
@@ -67,8 +94,20 @@ function computeWindTurbineOutput(
     }
   }
   const elevMult = 1 + (elev - 1) * 0.22 + (coastal ? 0.25 : 0);
-  const stormBoost = activeEvent === 'storm_surge' || activeEvent === 'cloudburst' ? 1.25 : 1.0;
-  return { outputMW: 22 * elevMult * stormBoost, coastal, elevMult, stormBoost };
+  return {
+    outputMW: WIND_TURBINE_BASE_MW * elevMult * stormBoost,
+    offshore: false,
+    coastal,
+    elevMult,
+    stormBoost,
+  };
+}
+
+function computeGeothermalOutput(world: WorldState, idx: number): { outputMW: number; elevMult: number } {
+  const elev = Math.max(1, world.elevation[idx]);
+  // Higher terraces tap deeper highland geothermal gradients (+15% per terrace level above L1)
+  const elevMult = 1 + (elev - 1) * 0.15;
+  return { outputMW: GEOTHERMAL_BASE_MW * elevMult, elevMult };
 }
 
 export function stepEnergy(world: WorldState, advanceStorage: boolean = true): void {
@@ -99,6 +138,7 @@ export function stepEnergy(world: WorldState, advanceStorage: boolean = true): v
 
   let solarGen = 0;
   let windGen = 0;
+  let baseloadGen = 0;
   let rooftopSolar = 0;
   let batteryCap = 0;
   let totalDemand = 0;
@@ -106,22 +146,25 @@ export function stepEnergy(world: WorldState, advanceStorage: boolean = true): v
   for (let i = 0; i < count; i++) {
     const t = tiles[i];
 
-    // Generation (resilient to shallow surface puddles; only deep inundation trips breakers)
-    const severelyFlooded = world.waterDepth[i] > 0.85;
+    // Generation (resilient to shallow surface puddles; only deep inundation trips land breakers)
+    const severelyFlooded = world.elevation[i] > 0 && world.waterDepth[i] > 0.85;
     if (t.infra === 'solar_array' && !severelyFlooded) {
-      solarGen += 38 * solarFactor;
+      solarGen += SOLAR_ARRAY_PEAK_MW * solarFactor;
     } else if (t.infra === 'wind_turbine' && !severelyFlooded) {
-      // Wind loves higher elevation terraces and coastal adjacency
+      // Wind thrives on high elevation ridges, shorelines, and offshore water (elev === 0)
       windGen += computeWindTurbineOutput(world, i).outputMW;
     } else if (t.infra === 'battery_bank' && !severelyFlooded) {
-      batteryCap += 220;
+      batteryCap += BATTERY_BANK_CAP_MWH;
+    } else if (t.infra === 'geothermal_plant' && !severelyFlooded) {
+      // Compact 24/7 clean geothermal baseload (immune to night, winter sun, and storms)
+      baseloadGen += computeGeothermalOutput(world, i).outputMW;
     } else if (t.infra === 'offshore_tidal_array') {
       // Constant 24/7 coastal hydro-tidal clean baseload power (never drops at night!)
-      windGen += 120;
+      baseloadGen += OFFSHORE_TIDAL_MW;
     } else if (t.infra === 'eco_arcology') {
       // Arcology has integrated wind/solar skin
-      solarGen += 16 * solarFactor;
-      windGen += 12;
+      solarGen += 24 * solarFactor;
+      windGen += 18;
       totalDemand += 18;
     }
 
@@ -145,9 +188,9 @@ export function stepEnergy(world: WorldState, advanceStorage: boolean = true): v
       if (ordinances.cool_roofs) acMult = 1 + (acMult - 1) * 0.88;
       tileDemand *= acMult;
 
-      // Smart Microgrid rooftop solar
+      // Smart Microgrid rooftop solar scales with building tier (T2: 3.0 MW, T3: 4.1 MW, T4: 5.2 MW peak)
       if (ordinances.smart_microgrid && t.tier >= 2) {
-        rooftopSolar += 2.6 * solarFactor;
+        rooftopSolar += (0.8 + t.tier * 1.1) * solarFactor;
       }
     } else if (t.infra === 'metro_station') {
       tileDemand = 8.5;
@@ -162,7 +205,7 @@ export function stepEnergy(world: WorldState, advanceStorage: boolean = true): v
     totalDemand += tileDemand;
   }
 
-  const totalCleanGen = solarGen + windGen + rooftopSolar;
+  const totalCleanGen = solarGen + windGen + rooftopSolar + baseloadGen;
 
   // Battery charge/discharge balance (only mutate stored MWh during real simulation ticks,
   // not during UI build/undo/refresh recalculations so editing at night never drains batteries!)
@@ -186,7 +229,7 @@ export function stepEnergy(world: WorldState, advanceStorage: boolean = true): v
     supplied += discharge;
   }
 
-  // Regional clean backup import covers minor transient dips up to 8 MW before brownout
+  // Regional clean backup import covers minor transient dips up to 6 MW before brownout
   const effectiveSupply = supplied + 6;
   const brownoutRatio =
     totalDemand > 0 ? Math.max(0, Math.min(1, (totalDemand - effectiveSupply) / totalDemand)) : 0;
@@ -222,8 +265,8 @@ export function stepEnergy(world: WorldState, advanceStorage: boolean = true): v
 
 /**
  * Computes live per-tile generation, storage, cooling, and upkeep telemetry for any
- * Clean Energy facility (Solar Array, Wind Turbine, Battery Bank, District Cooling,
- * Offshore Tidal Array, or Canopy Arcology).
+ * Clean Energy facility (Solar Array, Wind Turbine, Battery Bank, Geothermal Plant,
+ * District Cooling, Offshore Tidal Array, or Canopy Arcology).
  */
 export function inspectEnergyTile(world: WorldState, idx: number): EnergyTileInfo | null {
   if (idx < 0 || idx >= world.tiles.length) return null;
@@ -232,6 +275,7 @@ export function inspectEnergyTile(world: WorldState, idx: number): EnergyTileInf
     tile.infra !== 'solar_array' &&
     tile.infra !== 'wind_turbine' &&
     tile.infra !== 'battery_bank' &&
+    tile.infra !== 'geothermal_plant' &&
     tile.infra !== 'district_cooling' &&
     tile.infra !== 'offshore_tidal_array' &&
     tile.infra !== 'eco_arcology'
@@ -244,15 +288,15 @@ export function inspectEnergyTile(world: WorldState, idx: number): EnergyTileInf
   const hasMicrogridSynergy = Boolean(metrics.activeSynergies?.includes('Zero-Carbon Microgrid'));
   const upkeepMult = profile.upkeepMult * (hasMicrogridSynergy ? 0.85 : 1.0);
   const monthlyUpkeep = Math.round(TOOL_CATALOG[tile.infra].upkeep * upkeepMult);
-  const severelyFlooded = world.waterDepth[idx] > 0.85;
+  const severelyFlooded = elevation[idx] > 0 && world.waterDepth[idx] > 0.85;
   const cityGen = Math.max(0, metrics.powerGenMW);
   const gridNetMW = Math.round((metrics.powerGenMW - metrics.powerDemandMW) * 10) / 10;
 
   if (tile.infra === 'solar_array') {
     const { factor, factors } = computeSolarFactor(world);
     const operational = !severelyFlooded;
-    const outputMW = operational ? Math.round(38 * factor * 10) / 10 : 0;
-    const peakMW = Math.round(38 * (world.clock.season === 'summer' ? 1.08 : 1.0) * 10) / 10;
+    const outputMW = operational ? Math.round(SOLAR_ARRAY_PEAK_MW * factor * 10) / 10 : 0;
+    const peakMW = Math.round(SOLAR_ARRAY_PEAK_MW * (world.clock.season === 'summer' ? 1.08 : 1.0) * 10) / 10;
     if (severelyFlooded) {
       factors.unshift('Deep flood (>0.85m) tripped breakers');
     }
@@ -274,7 +318,7 @@ export function inspectEnergyTile(world: WorldState, idx: number): EnergyTileInf
 
   if (tile.infra === 'wind_turbine') {
     const operational = !severelyFlooded;
-    const { outputMW: rawMW, coastal, stormBoost } = computeWindTurbineOutput(world, idx);
+    const { outputMW: rawMW, offshore, coastal, elevMult, stormBoost } = computeWindTurbineOutput(world, idx);
     const outputMW = operational ? Math.round(rawMW * 10) / 10 : 0;
     const elev = elevation[idx];
     const elevBonusPct = Math.round((elev - 1) * 22);
@@ -282,16 +326,54 @@ export function inspectEnergyTile(world: WorldState, idx: number): EnergyTileInf
     if (severelyFlooded) {
       factors.push('Deep flood (>0.85m) tripped breakers');
     }
-    factors.push(elev > 1 ? `Terrace L${elev} elevation bonus (+${elevBonusPct}%)` : 'Terrace L1 base wind (raise ridge for +22%/level)');
-    if (coastal) factors.push('Coastal breeze bonus (+25%)');
+    if (offshore) {
+      factors.push('Offshore marine monopile (+35% steady sea breeze, 0 land used)');
+    } else {
+      factors.push(
+        elev > 1
+          ? `Terrace L${elev} elevation bonus (+${elevBonusPct}%)`
+          : 'Terrace L1 base wind (raise ridge +22%/level or build offshore +35%)'
+      );
+      if (coastal) factors.push('Coastal breeze bonus (+25%)');
+    }
     if (stormBoost > 1) factors.push('Storm wind gust (+25%)');
     if (hasMicrogridSynergy) factors.push('Zero-Carbon Microgrid (-15% upkeep)');
     return {
       kind: 'wind_turbine',
-      statusLabel: operational ? 'Generating 24/7' : 'Tripped (Flooded)',
+      statusLabel: !operational ? 'Tripped (Flooded)' : offshore ? 'Offshore 24/7' : 'Generating 24/7',
       operational,
       outputMW,
-      peakMW: Math.round(22 * (1 + (elev - 1) * 0.22 + (coastal ? 0.25 : 0)) * 1.25 * 10) / 10,
+      peakMW: Math.round(WIND_TURBINE_BASE_MW * elevMult * 1.25 * 10) / 10,
+      demandMW: 0,
+      cityGenSharePct: cityGen > 0 ? Math.min(100, Math.round((outputMW / cityGen) * 100)) : 0,
+      monthlyUpkeep,
+      factors,
+    };
+  }
+
+  if (tile.infra === 'geothermal_plant') {
+    const operational = !severelyFlooded;
+    const { outputMW: rawMW } = computeGeothermalOutput(world, idx);
+    const outputMW = operational ? Math.round(rawMW * 10) / 10 : 0;
+    const elev = elevation[idx];
+    const elevBonusPct = Math.round(Math.max(0, elev - 1) * 15);
+    const factors: string[] = [];
+    if (severelyFlooded) {
+      factors.push('Deep flood (>0.85m) tripped breakers');
+    }
+    factors.push('Constant 24/7 clean geothermal baseload (immune to night & storms)');
+    factors.push(
+      elev > 1
+        ? `Highland L${elev} bedrock thermal gradient (+${elevBonusPct}%)`
+        : 'Terrace L1 base output (build on L2–L4 highlands for +15%/level)'
+    );
+    if (hasMicrogridSynergy) factors.push('Zero-Carbon Microgrid (-15% upkeep)');
+    return {
+      kind: 'geothermal_plant',
+      statusLabel: operational ? 'Baseload 24/7' : 'Tripped (Flooded)',
+      operational,
+      outputMW,
+      peakMW: Math.round(rawMW * 10) / 10,
       demandMW: 0,
       cityGenSharePct: cityGen > 0 ? Math.min(100, Math.round((outputMW / cityGen) * 100)) : 0,
       monthlyUpkeep,
@@ -301,7 +383,7 @@ export function inspectEnergyTile(world: WorldState, idx: number): EnergyTileInf
 
   if (tile.infra === 'battery_bank') {
     const operational = !severelyFlooded;
-    const storageCapMWh = 220;
+    const storageCapMWh = BATTERY_BANK_CAP_MWH;
     const bankCount = Math.max(
       1,
       tiles.filter((t, i) => t.infra === 'battery_bank' && world.waterDepth[i] <= 0.85).length
@@ -389,7 +471,7 @@ export function inspectEnergyTile(world: WorldState, idx: number): EnergyTileInf
   }
 
   if (tile.infra === 'offshore_tidal_array') {
-    const outputMW = 120;
+    const outputMW = OFFSHORE_TIDAL_MW;
     const factors = [
       'Constant 24/7 hydro-tidal baseload (immune to night & cloudbursts)',
       'Storm-resilient offshore turbines',
@@ -400,7 +482,7 @@ export function inspectEnergyTile(world: WorldState, idx: number): EnergyTileInf
       statusLabel: 'Baseload 24/7',
       operational: true,
       outputMW,
-      peakMW: 120,
+      peakMW: OFFSHORE_TIDAL_MW,
       demandMW: 0,
       cityGenSharePct: cityGen > 0 ? Math.min(100, Math.round((outputMW / cityGen) * 100)) : 0,
       monthlyUpkeep,
@@ -410,19 +492,19 @@ export function inspectEnergyTile(world: WorldState, idx: number): EnergyTileInf
 
   // eco_arcology integrated solar + wind skin
   const { factor } = computeSolarFactor(world);
-  const solarPart = Math.round(16 * factor * 10) / 10;
-  const outputMW = Math.round((12 + solarPart) * 10) / 10;
+  const solarPart = Math.round(24 * factor * 10) / 10;
+  const outputMW = Math.round((18 + solarPart) * 10) / 10;
   return {
     kind: 'eco_arcology',
     statusLabel: 'Integrated Grid',
     operational: true,
     outputMW,
-    peakMW: 28,
+    peakMW: 42,
     demandMW: 18,
     cityGenSharePct: cityGen > 0 ? Math.min(100, Math.round((outputMW / cityGen) * 100)) : 0,
     monthlyUpkeep,
     factors: [
-      `Integrated skin: 12 MW wind + ${solarPart} MW solar (net ${outputMW >= 18 ? '+' : ''}${Math.round((outputMW - 18) * 10) / 10} MW)`,
+      `Integrated skin: 18 MW wind + ${solarPart} MW solar (net ${outputMW >= 18 ? '+' : ''}${Math.round((outputMW - 18) * 10) / 10} MW)`,
       'Self-cooling vertical biome (-2.5°C)',
     ],
   };

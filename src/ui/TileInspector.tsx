@@ -30,11 +30,11 @@ const LANDMARK_IMPACT: Partial<Record<Exclude<InfraType, 'none'>, { badge: strin
     detail: 'Intermodal centerpiece serving 1,200 riders/day and boosting station capacity citywide by +20%.',
   },
   offshore_tidal_array: {
-    badge: '120 MW · 24/7',
+    badge: '240 MW · 24/7',
     detail: 'Constant clean coastal tidal baseload power day and night — unaffected by cloudbursts or nightfall.',
   },
   eco_arcology: {
-    badge: '360 Pop · 28 MW',
+    badge: '360 Pop · 42 MW',
     detail: 'Self-sustaining biodome housing 360 residents & 220 jobs with integrated solar/wind power and -2.5°C cooling.',
   },
 };

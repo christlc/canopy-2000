@@ -193,6 +193,7 @@ export function stepEconomy(world: WorldState, applyTreasuryDelta: boolean): voi
         t.infra === 'solar_array' ||
         t.infra === 'wind_turbine' ||
         t.infra === 'battery_bank' ||
+        t.infra === 'geothermal_plant' ||
         t.infra === 'district_cooling' ||
         t.infra === 'offshore_tidal_array'
       ) {

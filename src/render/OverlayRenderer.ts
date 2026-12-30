@@ -399,6 +399,7 @@ export class OverlayRenderer {
           if (
             t.infra === 'solar_array' ||
             t.infra === 'wind_turbine' ||
+            t.infra === 'geothermal_plant' ||
             t.infra === 'offshore_tidal_array' ||
             t.infra === 'eco_arcology'
           ) {

@@ -265,7 +265,7 @@ function populateDemoCity(world: WorldState): void {
   world.ordinances.canopy_protection = true;
   world.ordinances.cool_roofs = true;
   world.ordinances.smart_microgrid = true;
-  world.metrics.batteryStoredMWh = 1080;
+  world.metrics.batteryStoredMWh = 2200;
 
   // Give starter buildings organic Tiers 1..3 so the showcase starts alive immediately
   recomputeFlowGraph(world);
@@ -287,7 +287,7 @@ function populateDemoCity(world: WorldState): void {
     stepSimulation(world);
   }
   world.metrics.treasury = 5400;
-  world.metrics.batteryStoredMWh = 1080;
+  world.metrics.batteryStoredMWh = 2200;
   world.sandboxMode = true;
   world.ownedParcels = Array(9).fill(true);
   world.milestoneTier = 5;
@@ -448,7 +448,7 @@ export function createWorldFromPreset(
         world.elevation[idxOf(bx, by, effectiveSize)] > 0
       ) {
         applyToolToTile(world, bx, by, 'battery_bank', { free: true });
-        world.metrics.batteryStoredMWh = 100;
+        world.metrics.batteryStoredMWh = 220;
         break;
       }
     }

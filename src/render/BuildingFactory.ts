@@ -1044,7 +1044,7 @@ export class CityMeshRenderer {
     return g;
   }
 
-  private buildInfraMesh(world: WorldState, tile: TileEntity): THREE.Group {
+  private buildInfraMesh(world: WorldState, tile: TileEntity, elev: number): THREE.Group {
     const g = new THREE.Group();
     const season = world.clock.season;
 
@@ -1231,18 +1231,36 @@ export class CityMeshRenderer {
     }
 
     if (tile.infra === 'wind_turbine') {
-      const base = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.14, 0.18, 0.08, 8),
-        this.getMat(0xd6d3cd, 0.8)
-      );
-      base.position.y = 0.04;
-      g.add(base);
+      const isOffshore = elev === 0;
+      const baseH = isOffshore ? 0.28 : 0.08;
+      if (isOffshore) {
+        const jacket = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.11, 0.16, 0.24, 8),
+          this.getMat(0x475569, 0.7, 0.3)
+        );
+        jacket.position.y = 0.08;
+        g.add(jacket);
+
+        const collar = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.12, 0.12, 0.12, 8),
+          this.getMat(0xf59e0b, 0.45, 0.25)
+        );
+        collar.position.y = 0.22;
+        g.add(collar);
+      } else {
+        const base = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.14, 0.18, 0.08, 8),
+          this.getMat(0xd6d3cd, 0.8)
+        );
+        base.position.y = 0.04;
+        g.add(base);
+      }
 
       const tower = new THREE.Mesh(
         new THREE.CylinderGeometry(0.035, 0.07, 1.05, 8),
         this.getMat(0xf1f5f9, 0.4, 0.2)
       );
-      tower.position.y = 0.56;
+      tower.position.y = baseH + 0.48;
       tower.castShadow = true;
       g.add(tower);
 
@@ -1250,11 +1268,11 @@ export class CityMeshRenderer {
         new THREE.BoxGeometry(0.1, 0.1, 0.18),
         this.getMat(0xe2e8f0, 0.35, 0.2)
       );
-      nacelle.position.set(0, 1.08, 0.03);
+      nacelle.position.set(0, baseH + 1.0, 0.03);
       g.add(nacelle);
 
       const rotor = new THREE.Group();
-      rotor.position.set(0, 1.08, 0.12);
+      rotor.position.set(0, baseH + 1.0, 0.12);
       const bladeMat = this.getMat(0xffffff, 0.3, 0.1);
       for (let b = 0; b < 3; b++) {
         const arm = new THREE.Group();
@@ -1266,6 +1284,7 @@ export class CityMeshRenderer {
         rotor.add(arm);
       }
       g.add(rotor);
+      g.userData.rotor = rotor;
       this.spinners.push(rotor);
       return g;
     }
@@ -1290,6 +1309,54 @@ export class CityMeshRenderer {
         const led = new THREE.Mesh(new THREE.BoxGeometry(0.33, 0.04, 0.48), this.batteryLedMat);
         led.position.set(bx, 0.24, 0);
         g.add(led);
+      }
+      return g;
+    }
+
+    if (tile.infra === 'geothermal_plant') {
+      // Compact modern geothermal turbine hall + twin stainless steam condensers + glowing thermal manifold
+      const pad = new THREE.Mesh(
+        new THREE.BoxGeometry(0.94, 0.05, 0.94),
+        this.getMat(0x64748b, 0.8)
+      );
+      pad.position.y = 0.025;
+      g.add(pad);
+
+      const hall = new THREE.Mesh(
+        new THREE.BoxGeometry(0.78, 0.34, 0.48),
+        this.getMat(0xf1f5f9, 0.45, 0.2)
+      );
+      hall.position.set(0, 0.22, 0.14);
+      hall.castShadow = true;
+      g.add(hall);
+
+      const accentBand = new THREE.Mesh(
+        new THREE.BoxGeometry(0.8, 0.07, 0.5),
+        this.getMat(0xf97316, 0.35, 0.3)
+      );
+      accentBand.position.set(0, 0.36, 0.14);
+      g.add(accentBand);
+
+      const wellhead = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.08, 0.11, 0.24, 8),
+        this.getMat(0xea580c, 0.35, 0.45)
+      );
+      wellhead.position.set(0, 0.17, -0.22);
+      g.add(wellhead);
+
+      const steamMat = this.getMat(0xffffff, 0.9, 0, true, 0.52);
+      for (const sx of [-0.24, 0.24]) {
+        const stack = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.1, 0.14, 0.52, 10),
+          this.getMat(0xcbd5e1, 0.35, 0.45)
+        );
+        stack.position.set(sx, 0.31, -0.2);
+        stack.castShadow = true;
+        g.add(stack);
+
+        const puff = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), steamMat);
+        puff.position.set(sx, 0.65, -0.2);
+        g.add(puff);
       }
       return g;
     }
@@ -2280,7 +2347,7 @@ export class CityMeshRenderer {
         if (this.tileSignatures.get(idx) === sig) {
           const existing = this.tileGroups.get(idx);
           if (existing && t.infra === 'wind_turbine') {
-            const rotor = existing.children[3];
+            const rotor = (existing.userData.rotor as THREE.Object3D | undefined) ?? existing.children[3];
             if (rotor) activeSpinners.push(rotor);
           }
           continue;
@@ -2306,7 +2373,7 @@ export class CityMeshRenderer {
         if (t.network !== 'none') {
           meshGroup = this.buildNetworkMesh(world, t, x, y, elev);
         } else if (t.infra !== 'none') {
-          meshGroup = this.buildInfraMesh(world, t);
+          meshGroup = this.buildInfraMesh(world, t, elev);
         } else {
           meshGroup = this.buildZoneMesh(world, t, x, y);
           // Classic SimCity construction scaffolding + miniature tower crane when upgrading!
@@ -2351,7 +2418,7 @@ export class CityMeshRenderer {
         }
 
         if (t.infra === 'wind_turbine') {
-          const rotor = meshGroup.children[3];
+          const rotor = (meshGroup.userData.rotor as THREE.Object3D | undefined) ?? meshGroup.children[3];
           if (rotor) activeSpinners.push(rotor);
         }
       }

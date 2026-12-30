@@ -7,6 +7,7 @@ import {
   Bus,
   Droplets,
   Factory,
+  Flame,
   Flower2,
   Footprints,
   GraduationCap,
@@ -71,7 +72,7 @@ const TOOLS_BY_CATEGORY: Record<ToolCategory, Array<Exclude<ToolId, 'none'>>> = 
   zones: ['green_res', 'mixed_use', 'commercial_hub', 'eco_industry'],
   civic: ['cooling_clinic', 'civic_school', 'resilience_depot'],
   climate: ['sponge_park', 'retention_pond', 'wetland', 'seawall'],
-  energy: ['solar_array', 'wind_turbine', 'battery_bank', 'district_cooling'],
+  energy: ['solar_array', 'wind_turbine', 'battery_bank', 'geothermal_plant', 'district_cooling'],
   landmarks: [
     'mayors_hall',
     'botanical_conservatory',
@@ -113,6 +114,7 @@ function renderToolIcon(tool: Exclude<ToolId, 'none'>) {
     case 'solar_array': return <Sun {...props} />;
     case 'wind_turbine': return <Wind {...props} />;
     case 'battery_bank': return <BatteryCharging {...props} />;
+    case 'geothermal_plant': return <Flame {...props} />;
     case 'district_cooling': return <Snowflake {...props} />;
     case 'inspect': return <MousePointerClick {...props} />;
     case 'height_cap': return <Ruler {...props} />;
@@ -205,6 +207,14 @@ export function BuildDock() {
     isNetworkTool(activeTool) &&
     inBounds(hoveredTile.x, hoveredTile.y, world.size) &&
     world.elevation[idxOf(hoveredTile.x, hoveredTile.y, world.size)] === 0;
+  const hoveringOffshoreWind =
+    !dragRect &&
+    !dragPath &&
+    !invalidHint &&
+    hoveredTile !== null &&
+    activeTool === 'wind_turbine' &&
+    inBounds(hoveredTile.x, hoveredTile.y, world.size) &&
+    world.elevation[idxOf(hoveredTile.x, hoveredTile.y, world.size)] === 0;
   const hoveringSunkenCanal =
     !dragRect &&
     !dragPath &&
@@ -253,6 +263,10 @@ export function BuildDock() {
           ) : hoveringBridge ? (
             <span className="mono" style={{ color: '#0369a1', fontWeight: 700 }}>
               Water Bridge · §{hoveredBridgeCost} (vs §{spec.cost} land) · {BRIDGE_UPKEEP_MULT}× bridge upkeep
+            </span>
+          ) : hoveringOffshoreWind ? (
+            <span id="offshore-wind-preview" className="mono" style={{ color: '#0284c7', fontWeight: 700 }}>
+              Offshore Wind · §280 marine monopile · 60.8 MW steady 24/7 (+35% sea breeze, 0 land)
             </span>
           ) : hoveringSunkenCanal ? (
             <span id="sunken-canal-preview" className="mono" style={{ color: '#0e7490', fontWeight: 700 }}>

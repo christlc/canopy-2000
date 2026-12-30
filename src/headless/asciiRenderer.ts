@@ -62,6 +62,8 @@ function dioramaGlyph(tile: TileEntity, elev: number, owned: boolean, color: boo
         return fg(117, 'W', color);
       case 'battery_bank':
         return fg(50, 'B', color);
+      case 'geothermal_plant':
+        return fg(208, 'G', color);
       case 'district_cooling':
         return fg(51, 'K', color);
       case 'mayors_hall':

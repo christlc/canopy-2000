@@ -40,6 +40,7 @@ export type InfraType =
   | 'solar_array'
   | 'wind_turbine'
   | 'battery_bank'
+  | 'geothermal_plant'
   | 'district_cooling'
   | 'mayors_hall'
   | 'botanical_conservatory'
@@ -1031,7 +1032,7 @@ export const TOOL_CATALOG: Record<Exclude<ToolId, 'none'>, ToolSpec> = {
     permeability: 0.9,
     retentionCap: 1.0,
     effectRadius: 3,
-    description: 'Tier 4 Landmark (Pop ≥ 1,200, 68 Resil): Coastal hydro-turbine array generating 120 MW of constant 24/7 clean baseload power.',
+    description: 'Tier 4 Landmark (Pop ≥ 1,200, 68 Resil): Coastal hydro-turbine array generating 240 MW of constant 24/7 clean baseload power.',
     accentColor: '#0284c7',
   },
 
@@ -1047,7 +1048,7 @@ export const TOOL_CATALOG: Record<Exclude<ToolId, 'none'>, ToolSpec> = {
     permeability: 0.55,
     retentionCap: 0.2,
     effectRadius: 0,
-    description: 'Generates up to 38 MW at midday (agrivoltaic shade). Drops overnight and during heavy storms.',
+    description: 'Generates up to 75 MW at midday (agrivoltaic shade). Drops overnight and during heavy storms.',
     accentColor: '#eab308',
   },
   wind_turbine: {
@@ -1061,7 +1062,7 @@ export const TOOL_CATALOG: Record<Exclude<ToolId, 'none'>, ToolSpec> = {
     permeability: 0.8,
     retentionCap: 0.3,
     effectRadius: 0,
-    description: 'Steady 24h clean power (22-48 MW). Generates up to +80% more on high ridges or waterfronts.',
+    description: 'Steady 24h clean power (45–95 MW). Place on high ridges (+22%/level), shorelines (+25%), or offshore water (§280, +35% breeze, 0 land).',
     accentColor: '#0ea5e9',
   },
   battery_bank: {
@@ -1075,8 +1076,22 @@ export const TOOL_CATALOG: Record<Exclude<ToolId, 'none'>, ToolSpec> = {
     permeability: 0.25,
     retentionCap: 0.05,
     effectRadius: 0,
-    description: 'Stores 220 MWh of midday solar surplus to prevent evening brownouts and heatwave AC spikes.',
+    description: 'Stores 450 MWh of midday solar surplus to prevent evening brownouts and heatwave AC spikes.',
     accentColor: '#14b8a6',
+  },
+  geothermal_plant: {
+    id: 'geothermal_plant',
+    name: 'Geothermal Plant',
+    shortName: 'Geothermal',
+    category: 'energy',
+    cost: 520,
+    upkeep: 26,
+    heatDelta: 0.5,
+    permeability: 0.4,
+    retentionCap: 0.15,
+    effectRadius: 0,
+    description: 'Compact 24/7 clean baseload (110–176 MW, immune to night & storms). +15% per highland terrace level.',
+    accentColor: '#f97316',
   },
   district_cooling: {
     id: 'district_cooling',
@@ -1108,10 +1123,10 @@ export const MILESTONE_TIERS: MilestoneSpec[] = [
     tier: 2,
     title: 'Eco-Town',
     minPop: 250,
-    unlocksTools: ['tram_avenue', 'tram_stop', 'ferry_pier', 'civic_school'],
+    unlocksTools: ['tram_avenue', 'tram_stop', 'ferry_pier', 'civic_school', 'geothermal_plant'],
     landmark: 'botanical_conservatory',
     rewardGrant: 450,
-    summary: 'Reach 250 residents to unlock Trams, Ferries, Eco-School & Botanical Conservatory (+§450 base).',
+    summary: 'Reach 250 residents to unlock Trams, Ferries, Eco-School, Geothermal & Botanical Conservatory (+§450 base).',
   },
   {
     tier: 3,
@@ -1131,7 +1146,7 @@ export const MILESTONE_TIERS: MilestoneSpec[] = [
     unlocksTools: [],
     landmark: 'offshore_tidal_array',
     rewardGrant: 1000,
-    summary: 'Reach 1,200 pop & 68 Resilience to unlock the 120 MW Offshore Tidal Array (+§1,000 base).',
+    summary: 'Reach 1,200 pop & 68 Resilience to unlock the 240 MW Offshore Tidal Array (+§1,000 base).',
   },
   {
     tier: 5,
@@ -1234,7 +1249,7 @@ export const ORDINANCE_CATALOG: OrdinanceSpec[] = [
     name: 'Rooftop Solar Microgrid Grant',
     monthlyCost: 60,
     description: 'Equips Tier 2+ mixed-use, residential, and commercial roofs with solar.',
-    impactSummary: '+2.5 MW midday solar per Tier 2+ block',
+    impactSummary: '+3.0 to +5.2 MW midday solar per Tier 2–4 block',
   },
   {
     id: 'community_land_trust',
@@ -1323,6 +1338,7 @@ export const INFRA_TYPES: Exclude<InfraType, 'none'>[] = [
   'solar_array',
   'wind_turbine',
   'battery_bank',
+  'geothermal_plant',
   'district_cooling',
   'mayors_hall',
   'botanical_conservatory',

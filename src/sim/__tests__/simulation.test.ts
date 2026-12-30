@@ -2353,12 +2353,12 @@ describe('Pass B Deep Loop: Parcels, Milestones, Landmarks, Trade, Dilemmas, Sce
     // Energy building telemetry
     const windInfo = inspectEnergyTile(w, idxOf(5, 1, 22));
     expect(windInfo).not.toBeNull();
-    // L3 (+44%) + coastal (+25%) => 22 * 1.69 = 37.2 MW
-    expect(windInfo!.outputMW).toBeCloseTo(37.2, 1);
+    // L3 (+44%) + coastal (+25%) => 45 * 1.69 = 76.1 MW
+    expect(windInfo!.outputMW).toBeCloseTo(76.1, 1);
     expect(windInfo!.factors.some((f) => f.includes('Coastal breeze'))).toBe(true);
 
     const solarDay = inspectEnergyTile(w, idxOf(6, 2, 22));
-    expect(solarDay!.outputMW).toBeGreaterThan(35);
+    expect(solarDay!.outputMW).toBeGreaterThan(70);
     expect(solarDay!.statusLabel).toBe('Generating');
 
     w.clock.hour = 23;
@@ -2368,7 +2368,7 @@ describe('Pass B Deep Loop: Parcels, Milestones, Landmarks, Trade, Dilemmas, Sce
     expect(solarNight!.statusLabel).toBe('Night Idle');
 
     const battInfo = inspectEnergyTile(w, idxOf(7, 2, 22));
-    expect(battInfo!.storageCapMWh).toBe(220);
+    expect(battInfo!.storageCapMWh).toBe(450);
     expect(battInfo!.bankStoredMWh).toBeCloseTo(110, 1);
 
     const coolingInfo = inspectEnergyTile(w, idxOf(12, 11, 22));

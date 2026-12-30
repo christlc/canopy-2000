@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   applyToolToTile,
   createEmptyWorld,
+  getToolTileCost,
   idxOf,
   isTileInOwnedParcel,
+  validateToolPlacement,
 } from '../world';
 import { createWorldFromPreset } from '../terrainGen';
 import { refreshDerivedSystems, stepSimulation } from '../engine';
@@ -18,6 +20,8 @@ import {
   stepMobility,
 } from '../systems/mobility';
 import { isSunkenCanalTile, recomputeFlowGraph, stepHydrology } from '../systems/hydrology';
+import { inspectEnergyTile, stepEnergy } from '../systems/energy';
+import { computeCityDiagnostics } from '../systems/diagnostics';
 import { dispatchEmergencyAction, triggerClimateEvent } from '../systems/events';
 import { stepCivicChallenge } from '../systems/milestones';
 import { DILEMMA_CATALOG, resolveDilemma, stepDilemmas } from '../systems/dilemmas';
@@ -1271,6 +1275,75 @@ describe('Economy & Fiscal Corner Cases', () => {
     w.metrics.floodedTiles = 5;
     stepCivicChallenge(w, true);
     expect(w.activeChallenge?.progressTicks).toBe(0);
+  });
+
+  it('rebalances clean power density (~2x), supports Offshore Wind on water, unlocks Geothermal Plant at Tier 2 with highland baseload bonus, and scales Smart Microgrid rooftop solar by tier', () => {
+    const w = makeFlatWorld(20, 1220, false);
+    w.metrics.treasury = 5000;
+    w.clock.season = 'spring';
+    w.clock.hour = 13; // exact solar noon: sin((13-6)/14 * pi) === 1.0
+    w.elevation.fill(1);
+    w.elevation[idxOf(2, 2, 20)] = 0; // open water for Offshore Wind
+    w.elevation[idxOf(6, 6, 20)] = 3; // L3 highland ridge for Geothermal Plant
+
+    // 1. Offshore Wind allowed on water (elev=0) at §280 marine foundation cost vs §220 land
+    expect(getToolTileCost(w, 2, 2, 'wind_turbine')).toBe(280);
+    expect(getToolTileCost(w, 5, 5, 'wind_turbine')).toBe(220);
+    const offshoreCheck = validateToolPlacement(w, 2, 2, 'wind_turbine');
+    expect(offshoreCheck.valid).toBe(true);
+    expect(offshoreCheck.cost).toBe(280);
+    applyToolToTile(w, 2, 2, 'wind_turbine');
+    stepEnergy(w, false);
+    // 45 MW base * 1.35 offshore sea breeze = 60.75 MW -> 60.8 MW
+    expect(w.metrics.windGenMW).toBeCloseTo(60.8, 1);
+    const offshoreInfo = inspectEnergyTile(w, idxOf(2, 2, 20));
+    expect(offshoreInfo?.statusLabel).toBe('Offshore 24/7');
+    expect(offshoreInfo?.outputMW).toBeCloseTo(60.8, 1);
+
+    // 2. Geothermal Plant is locked at Tier 1 and unlocks at Tier 2 (Eco-Town)
+    w.sandboxMode = false;
+    w.milestoneTier = 1;
+    const lockedGeo = validateToolPlacement(w, 6, 6, 'geothermal_plant');
+    expect(lockedGeo.valid).toBe(false);
+    expect(lockedGeo.reason).toContain('Tier 2');
+
+    w.milestoneTier = 2;
+    const unlockedGeo = validateToolPlacement(w, 6, 6, 'geothermal_plant');
+    expect(unlockedGeo.valid).toBe(true);
+    applyToolToTile(w, 6, 6, 'geothermal_plant');
+
+    // Also add 1 Solar Array (75 MW peak) + 1 Battery Bank (450 MWh)
+    applyToolToTile(w, 8, 8, 'solar_array');
+    applyToolToTile(w, 9, 8, 'battery_bank');
+
+    // Add 1 Tier 2 and 1 Tier 4 building with Smart Microgrid enabled to test tier-scaled rooftop solar
+    w.ordinances.smart_microgrid = true;
+    applyToolToTile(w, 10, 10, 'mixed_use', { free: true });
+    w.tiles[idxOf(10, 10, 20)].tier = 2; // 0.8 + 2*1.1 = 3.0 MW peak
+    applyToolToTile(w, 11, 10, 'commercial_hub', { free: true });
+    w.tiles[idxOf(11, 10, 20)].tier = 4; // 0.8 + 4*1.1 = 5.2 MW peak
+
+    stepEnergy(w, false);
+    // Solar: 75 MW, Rooftop: 3.0 + 5.2 = 8.2 MW, Geothermal L3: 110 * 1.30 = 143 MW, Offshore Wind: 60.75 MW
+    expect(w.metrics.solarGenMW).toBeCloseTo(75, 1);
+    expect(w.metrics.rooftopSolarMW).toBeCloseTo(8.2, 1);
+    expect(w.metrics.batteryCapMWh).toBe(450);
+    const geoInfo = inspectEnergyTile(w, idxOf(6, 6, 20));
+    expect(geoInfo?.kind).toBe('geothermal_plant');
+    expect(geoInfo?.statusLabel).toBe('Baseload 24/7');
+    expect(geoInfo?.outputMW).toBeCloseTo(143, 1);
+
+    // Diagnostics separates Geothermal baseload cleanly from windGenMW
+    const diag = computeCityDiagnostics(w);
+    expect(diag.baseloadGenMW).toBe(143);
+
+    // Nighttime + cloudburst: Geothermal & Offshore Wind stay rock-solid 24/7
+    w.clock.hour = 2;
+    w.activeEvent = 'cloudburst';
+    stepEnergy(w, false);
+    expect(w.metrics.solarGenMW).toBe(0);
+    expect(w.metrics.rooftopSolarMW).toBe(0);
+    expect(w.metrics.powerGenMW).toBeGreaterThan(215); // 143 Geo + ~75.9 storm-boosted Offshore Wind
   });
 });
 

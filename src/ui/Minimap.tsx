@@ -65,7 +65,7 @@ export function Minimap({ cameraView, onPanToTile }: MinimapProps) {
           fill = '#15803d';
         } else if (t.infra === 'retention_pond') {
           fill = '#0284c7';
-        } else if (t.infra === 'solar_array' || t.infra === 'wind_turbine' || t.infra === 'battery_bank') {
+        } else if (t.infra === 'solar_array' || t.infra === 'wind_turbine' || t.infra === 'battery_bank' || t.infra === 'geothermal_plant') {
           fill = '#38bdf8';
         } else if (t.infra === 'metro_station' || t.infra === 'tram_stop' || t.infra === 'ferry_pier' || t.infra === 'bus_stop') {
           fill = '#06b6d4';
