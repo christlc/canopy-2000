@@ -509,6 +509,7 @@ export interface WorldState {
   eventTicksRemaining: number;
   emergencyCooldownHours?: number;
   coolingReliefHours?: number;
+  floodPumpReliefHours?: number;
   forecast: WeatherForecast;
   ordinances: Record<OrdinanceId, boolean>;
   metrics: CityMetrics;

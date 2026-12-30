@@ -235,12 +235,14 @@ export function MayorDeskOverlay({ onStopFollow, onCycleFollow }: MayorDeskOverl
                 e.stopPropagation();
                 triggerEmergencyDispatch('flood_pumps');
               }}
-              title={`Deploy Mobile Flood Pumps (-§${pumpCost}): immediately drains standing floodwater citywide`}
+              title={`Deploy Mobile Flood Pumps (-§${pumpCost}): drains standing water, restores 30% sponge headroom, and actively pumps for 12h`}
             >
               <span>
-                {dispatchCooldown > 0
-                  ? `💧 Pumps (${dispatchCooldown}h)`
-                  : `💧 Flood Pumps (-§${pumpCost})`}
+                {(world.floodPumpReliefHours ?? 0) > 0
+                  ? `💧 Pumping (${world.floodPumpReliefHours}h)`
+                  : dispatchCooldown > 0
+                    ? `💧 Pumps (${dispatchCooldown}h)`
+                    : `💧 Flood Pumps (-§${pumpCost})`}
               </span>
             </button>
           )}

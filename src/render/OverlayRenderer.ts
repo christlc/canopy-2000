@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { coordsOf, idxOf, inBounds, PARCEL_GRID, validateToolPlacement } from '../sim/world';
 import { computeIsochrone, getTileWealth, queryTileRoutes } from '../sim/systems/mobility';
+import { isSunkenCanalTile } from '../sim/systems/hydrology';
 import {
   BORDER_NEIGHBORS,
   TOOL_CATALOG,
@@ -350,6 +351,8 @@ export class OverlayRenderer {
         } else if (lens === 'stormwater') {
           if (waterDepth[idx] > 0.35) {
             col.copy(cBlueDeep);
+          } else if (isSunkenCanalTile(world, idx)) {
+            col.setHex(0x06b6d4);
           } else {
             // High permeability = lush teal/green; low impervious asphalt = warning orange/red
             const p = permeability[idx];
@@ -503,41 +506,56 @@ export class OverlayRenderer {
       if (this.wealthRoofMesh.instanceColor) this.wealthRoofMesh.instanceColor.needsUpdate = true;
     }
 
-    // Stormwater lens: draw bold, high-contrast downhill runoff arrows legible at default zoom
+    // Stormwater lens: draw clean downhill runoff arrows on active runoff, major watershed channels,
+    // and Sunken Cloudburst Canals (hiding dry-meadow clutter so flow paths stand out clearly!)
     if (lens === 'stormwater') {
       const isRaining =
         world.activeEvent === 'cloudburst' ||
         world.activeEvent === 'storm_surge' ||
         world.metrics.rainfallMmHr > 5;
       const arrowMat = new THREE.MeshBasicMaterial({
-        color: isRaining ? 0x38bdf8 : 0xf0f9ff,
+        color: isRaining ? 0x38bdf8 : 0xe0f2fe,
         transparent: true,
-        opacity: isRaining ? 0.96 : 0.88,
+        opacity: isRaining ? 0.96 : 0.85,
+      });
+      const canalArrowMat = new THREE.MeshBasicMaterial({
+        color: 0x22d3ee,
+        transparent: true,
+        opacity: 0.98,
       });
       const outlineMat = new THREE.MeshBasicMaterial({
         color: 0x0c4a6e,
         transparent: true,
-        opacity: 0.78,
+        opacity: 0.82,
       });
-      const coneGeom = new THREE.ConeGeometry(0.145, 0.38, 4);
+      // Sleek elongated directional pointer (clearly reads as a flow arrow rather than a droplet!)
+      const coneGeom = new THREE.ConeGeometry(0.11, 0.44, 4);
       coneGeom.rotateX(Math.PI / 2);
-      const baseGeom = new THREE.ConeGeometry(0.18, 0.43, 4);
+      const baseGeom = new THREE.ConeGeometry(0.145, 0.49, 4);
       baseGeom.rotateX(Math.PI / 2);
 
       for (let y = 0; y < size; y++) {
         for (let x = 0; x < size; x++) {
           const idx = idxOf(x, y, size);
           if (elevation[idx] === 0) continue;
-          const highFlow = world.flowAccumulation[idx] >= 4 || waterDepth[idx] > 0.14;
-          if (!highFlow && (x % 2 !== 0 || y % 2 !== 0)) continue;
+          const isCanal = isSunkenCanalTile(world, idx);
+          const activeRunoff = waterDepth[idx] > 0.1;
+          const majorChannel = world.flowAccumulation[idx] >= 6;
+          const t = world.tiles[idx];
+          const isBuilt = t.zone !== 'none' || t.network !== 'none' || t.infra !== 'none';
           const down = flowDownIdx[idx];
           if (down < 0) continue;
+          const isBuiltDrop = isBuilt && isRaining && elevation[down] < elevation[idx];
+
+          // Skip dry low-accumulation flat grass tiles to eliminate visual noise
+          if (!isCanal && !activeRunoff && !majorChannel && !isBuiltDrop) continue;
+          if (!isCanal && !activeRunoff && !isBuiltDrop && (x + y) % 2 !== 0) continue;
 
           const dc = coordsOf(down, size);
           const { wx, wz } = tileWorldCenter(x, y, size);
           const { wx: dx, wz: dz } = tileWorldCenter(dc.x, dc.y, size);
           const ay = tileTopY(elevation[idx]) + 0.19;
-          const scale = highFlow ? 1.18 : 0.95;
+          const scale = isCanal || activeRunoff ? 1.15 : 0.92;
 
           const bg = new THREE.Mesh(baseGeom.clone(), outlineMat.clone());
           bg.position.set(wx, ay - 0.02, wz);
@@ -545,7 +563,7 @@ export class OverlayRenderer {
           bg.lookAt(dx, ay - 0.02, dz);
           this.arrowGroup.add(bg);
 
-          const arrow = new THREE.Mesh(coneGeom.clone(), arrowMat.clone());
+          const arrow = new THREE.Mesh(coneGeom.clone(), (isCanal ? canalArrowMat : arrowMat).clone());
           arrow.position.set(wx, ay, wz);
           arrow.scale.setScalar(scale);
           arrow.lookAt(dx, ay, dz);
@@ -555,6 +573,7 @@ export class OverlayRenderer {
       coneGeom.dispose();
       baseGeom.dispose();
       arrowMat.dispose();
+      canalArrowMat.dispose();
       outlineMat.dispose();
     }
 

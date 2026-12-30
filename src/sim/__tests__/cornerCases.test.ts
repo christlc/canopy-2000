@@ -17,6 +17,9 @@ import {
   queryTileRoutes,
   stepMobility,
 } from '../systems/mobility';
+import { isSunkenCanalTile, recomputeFlowGraph, stepHydrology } from '../systems/hydrology';
+import { dispatchEmergencyAction, triggerClimateEvent } from '../systems/events';
+import { stepCivicChallenge } from '../systems/milestones';
 import { DILEMMA_CATALOG, resolveDilemma, stepDilemmas } from '../systems/dilemmas';
 import { stepGrowth } from '../systems/growth';
 import { issueGreenBond, repayGreenBond, stepEconomy } from '../systems/economy';
@@ -1085,6 +1088,192 @@ describe('Economy & Fiscal Corner Cases', () => {
     applyToolToTile(ec, 5, 9, 'bike_hub', { free: true });
     expect(Number.isFinite(computeFreightTimeGraph(ec, [idxOf(4, 10, 24)], zeroTraffic, 34)[idxOf(10, 10, 24)])).toBe(true);
   });
+
+  it('models hydraulic-head gravity runoff (dry highlands, pooling valleys) and Sunken Cloudburst Canals draining to water without oscillation', () => {
+    const makeHillside = () => {
+      const w = makeFlatWorld(20, 1210, true);
+      // Terraced north-to-south slope: E4 (y=0..3) -> E3 (y=4..7) -> E2 (y=8..11) -> E1 (y=12..15) -> river E0 (y=16..19)
+      for (let y = 0; y < 20; y++) {
+        const elev = y <= 3 ? 4 : y <= 7 ? 3 : y <= 11 ? 2 : y <= 15 ? 1 : 0;
+        for (let x = 0; x < 20; x++) {
+          w.elevation[idxOf(x, y, 20)] = elev;
+        }
+      }
+      // Paved street + commercial strip descending from highland E3 down into lowland E1
+      for (let y = 4; y <= 14; y++) {
+        applyToolToTile(w, 8, y, 'complete_street', { free: true });
+        applyToolToTile(w, 9, y, 'commercial_hub', { free: true });
+        w.tiles[idxOf(9, y, 20)].tier = 3;
+      }
+      // Enclosed lowland depression (bowl at (15, 6) elev=2 surrounded by elev=3 on all sides)
+      w.elevation[idxOf(15, 6, 20)] = 2;
+      applyToolToTile(w, 15, 6, 'complete_street', { free: true });
+      applyToolToTile(w, 15, 5, 'commercial_hub', { free: true });
+      w.tiles[idxOf(15, 5, 20)].tier = 3;
+      recomputeFlowGraph(w);
+      w.activeEvent = 'cloudburst';
+      w.eventTicksRemaining = 24;
+      return w;
+    };
+
+    const bare = makeHillside();
+    const withCanal = makeHillside();
+
+    // Carve a lowered Bikeway Cloudburst Canal along x=7 (recessed 1 terrace below x=8 street) straight into river y=16!
+    for (let y = 4; y <= 15; y++) {
+      const i = idxOf(7, y, 20);
+      if (withCanal.elevation[i] >= 2) withCanal.elevation[i] -= 1;
+      applyToolToTile(withCanal, 7, y, 'bike_greenway', { free: true });
+    }
+    expect(isSunkenCanalTile(withCanal, idxOf(7, 8, 20))).toBe(true);
+    expect(isSunkenCanalTile(bare, idxOf(8, 8, 20))).toBe(false);
+    recomputeFlowGraph(withCanal);
+
+    for (let t = 0; t < 10; t++) {
+      stepHydrology(bare);
+      stepHydrology(withCanal);
+    }
+
+    // 1. Highland (E4 & top of E3) drains cleanly under gravity while enclosed valley bowl (15,6) pools & floods!
+    expect(bare.waterDepth[idxOf(8, 4, 20)]).toBeLessThan(0.42);
+    expect(bare.tiles[idxOf(8, 4, 20)].flooded).toBe(false);
+    expect(bare.tiles[idxOf(15, 6, 20)].flooded).toBe(true);
+    expect(bare.waterDepth[idxOf(15, 6, 20)]).toBeGreaterThan(bare.waterDepth[idxOf(8, 4, 20)]);
+
+    // 2. Sunken Bikeway Canal dramatically cuts water depth on adjacent street & commercial tiles and drains cleanly (zero canal flood)
+    const bareMidDepth = bare.waterDepth[idxOf(8, 10, 20)] + bare.waterDepth[idxOf(8, 13, 20)];
+    const canalMidDepth = withCanal.waterDepth[idxOf(8, 10, 20)] + withCanal.waterDepth[idxOf(8, 13, 20)];
+    expect(canalMidDepth).toBeLessThan(bareMidDepth);
+
+    for (let y = 4; y <= 15; y++) {
+      const idx = idxOf(7, y, 20);
+      expect(Number.isFinite(withCanal.waterDepth[idx])).toBe(true);
+      expect(withCanal.tiles[idx].flooded).toBe(false);
+    }
+
+    // 3. Same-elevation Retention Basin (3 ponds at E1) actively drains a Sunken Bikeway Canal,
+    // whereas an identical dead-end canal without ponds backs up and floods!
+    const makePondCanal = (withBasin: boolean) => {
+      const pw = makeFlatWorld(18, 1211, true);
+      pw.elevation.fill(2);
+      for (let x = 5; x <= 11; x++) {
+        applyToolToTile(pw, x, 8, 'complete_street', { free: true });
+        applyToolToTile(pw, x, 10, 'complete_street', { free: true });
+        pw.elevation[idxOf(x, 9, 18)] = 1;
+        applyToolToTile(pw, x, 9, 'bike_greenway', { free: true });
+      }
+      if (withBasin) {
+        for (const y of [8, 9, 10]) {
+          pw.elevation[idxOf(4, y, 18)] = 1;
+          applyToolToTile(pw, 4, y, 'retention_pond', { free: true });
+        }
+      }
+      recomputeFlowGraph(pw);
+      pw.activeEvent = 'cloudburst';
+      pw.eventTicksRemaining = 24;
+      for (let t = 0; t < 8; t++) stepHydrology(pw);
+      return pw;
+    };
+    const deadEndCanal = makePondCanal(false);
+    const basinCanal = makePondCanal(true);
+    expect(basinCanal.waterDepth[idxOf(8, 9, 18)]).toBeLessThan(deadEndCanal.waterDepth[idxOf(8, 9, 18)]);
+    expect(basinCanal.tiles[idxOf(8, 9, 18)].flooded).toBe(false);
+    expect(deadEndCanal.tiles[idxOf(8, 9, 18)].flooded).toBe(true);
+
+    // 4. Long river-connected E1 Sunken Bikeway must NOT back-spill mid-tick onto an adjacent E2 district:
+    // a 2-block-deep T3 Commercial + Complete Street corridor on both sides stays completely dry (0 flooded).
+    const rw = makeFlatWorld(24, 1212, true);
+    rw.clock.year = 2027;
+    for (let y = 0; y < 24; y++) {
+      for (let x = 0; x < 24; x++) {
+        rw.elevation[idxOf(x, y, 24)] = x <= 1 ? 0 : 2;
+      }
+    }
+    for (let x = 2; x <= 20; x++) {
+      rw.elevation[idxOf(x, 12, 24)] = 1;
+      applyToolToTile(rw, x, 12, 'bike_greenway', { free: true });
+    }
+    for (let x = 6; x <= 18; x++) {
+      for (const y of [11, 13]) {
+        applyToolToTile(rw, x, y, 'commercial_hub', { free: true });
+        rw.tiles[idxOf(x, y, 24)].tier = 3;
+      }
+      for (const y of [10, 14]) {
+        applyToolToTile(rw, x, y, 'complete_street', { free: true });
+      }
+    }
+    recomputeFlowGraph(rw);
+    rw.activeEvent = 'cloudburst';
+    rw.eventTicksRemaining = 24;
+    for (let t = 0; t < 12; t++) {
+      stepHydrology(rw);
+      for (let x = 6; x <= 18; x++) {
+        expect(rw.tiles[idxOf(x, 12, 24)].flooded).toBe(false);
+        expect(rw.tiles[idxOf(x, 11, 24)].flooded).toBe(false);
+        expect(rw.tiles[idxOf(x, 13, 24)].flooded).toBe(false);
+        expect(rw.tiles[idxOf(x, 10, 24)].flooded).toBe(false);
+        expect(rw.tiles[idxOf(x, 14, 24)].flooded).toBe(false);
+        expect(rw.waterDepth[idxOf(x, 11, 24)]).toBeLessThan(0.25);
+      }
+    }
+  });
+
+  it('counts only built tiles in floodedTiles, sustains Flood Pumps for 12h with instant bottleneck clearing, preserves storm_surge backpressure, and resets storm challenge streaks on floods', () => {
+    const w = makeFlatWorld(20, 1215, true);
+    w.metrics.treasury = 2000;
+    // Flat E1 shoreline along y=14 facing coastal bay water y=15..19
+    for (let y = 0; y < 20; y++) {
+      const e = y >= 15 ? 0 : 1;
+      for (let x = 0; x < 20; x++) {
+        w.elevation[idxOf(x, y, 20)] = e;
+      }
+    }
+    // 1. Empty meadow puddle must NOT inflate metrics.floodedTiles, whereas built tiles DO
+    w.waterDepth[idxOf(4, 4, 20)] = 0.9; // empty wilderness meadow
+    applyToolToTile(w, 8, 14, 'complete_street', { free: true });
+    w.waterDepth[idxOf(8, 14, 20)] = 0.7;
+    stepHydrology(w);
+    expect(w.metrics.floodedTiles).toBe(0); // dry-weather drained (8,14), empty meadow never counted
+
+    // Trigger storm_surge on unprotected shoreline street (8,14) -> tide backpressure keeps it flooded!
+    triggerClimateEvent(w, 'storm_surge', 24);
+    w.tiles[idxOf(8, 14, 20)].bottlenecks = ['Flooded! Add uphill Sponge Parks or Retention Basins', 'Busy road'];
+    w.tiles[idxOf(8, 14, 20)].bottleneck = 'Flooded! Add uphill Sponge Parks or Retention Basins';
+    applyToolToTile(w, 12, 13, 'retention_pond', { free: true });
+    w.retentionFill[idxOf(12, 13, 20)] = 4.0;
+    stepHydrology(w);
+    expect(w.tiles[idxOf(8, 14, 20)].flooded).toBe(true);
+    expect(w.metrics.floodedTiles).toBe(1); // Only the 1 built shoreline street counts (not empty shoreline meadows!)
+
+    // 2. Flood Pumps clears Flooded! bottleneck immediately, restores 30% retention headroom, and activates 12h sustained pumping
+    const prePumpFill = w.retentionFill[idxOf(12, 13, 20)];
+    const pumpRes = dispatchEmergencyAction(w, 'flood_pumps');
+    expect(pumpRes.ok).toBe(true);
+    expect(w.floodPumpReliefHours).toBe(12);
+    expect(w.tiles[idxOf(8, 14, 20)].flooded).toBe(false);
+    expect(w.tiles[idxOf(8, 14, 20)].bottlenecks?.some((b) => b.startsWith('Flooded!'))).toBe(false);
+    expect(w.retentionFill[idxOf(12, 13, 20)]).toBeCloseTo(prePumpFill * 0.7, 2);
+
+    // 3. Sponge City Stress Test challenge resets progressTicks to 0 if built-tile flooding spikes > 2 during storm
+    w.activeChallenge = {
+      id: 'zero_flood_storm',
+      title: 'Sponge City Stress Test',
+      partner: 'Watershed Council',
+      description: 'Keep flooded tiles <= 2 during a storm',
+      metric: 'zero_flood_storm',
+      targetLabel: '<= 2 Flooded in Storm (12h)',
+      progressTicks: 4,
+      requiredTicks: 6,
+      rewardFunds: 550,
+      yearIssued: 2026,
+      completed: false,
+    };
+    w.metrics.floodedTiles = 5;
+    stepCivicChallenge(w, true);
+    expect(w.activeChallenge?.progressTicks).toBe(0);
+  });
 });
+
+
 
 

@@ -107,7 +107,12 @@ export function stepCivicChallenge(
 
   if (met) {
     ch.progressTicks++;
-  } else if (ch.metric !== 'zero_flood_storm') {
+  } else if (ch.metric === 'zero_flood_storm') {
+    const inStorm = world.activeEvent === 'cloudburst' || world.activeEvent === 'storm_surge';
+    if (inStorm && m.floodedTiles > 2) {
+      ch.progressTicks = 0;
+    }
+  } else {
     ch.progressTicks = Math.max(0, ch.progressTicks - 1);
   }
 

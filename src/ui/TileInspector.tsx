@@ -74,6 +74,7 @@ export function TileInspector() {
     routeQuery,
     busCorridorActive,
     interchangePartners,
+    isSunkenCanal,
     civicInfo,
     energyInfo,
     jobClassBreakdown,
@@ -756,6 +757,31 @@ export function TileInspector() {
                 {TOOL_CATALOG[p.infra].shortName} ({p.x},{p.y})
               </button>
             ))}
+          </div>
+        </div>
+      )}
+
+      {isSunkenCanal && (
+        <div
+          id="sunken-canal-card"
+          style={{
+            background: 'rgba(2, 132, 199, 0.08)',
+            border: '1px solid rgba(2, 132, 199, 0.25)',
+            borderRadius: 8,
+            padding: '6px 8px',
+            marginBottom: 8,
+            fontSize: 11,
+            color: '#0369a1',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <strong>Sunken Cloudburst Canal</strong>
+            <span className="mono" style={{ fontSize: 10 }}>
+              Floodway · 0.85m cap
+            </span>
+          </div>
+          <div style={{ fontSize: 10, opacity: 0.9, marginTop: 2 }}>
+            Recessed below adjacent land—captures uphill runoff and channels it swiftly to rivers or ponds.
           </div>
         </div>
       )}

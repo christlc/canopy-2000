@@ -24,18 +24,20 @@ function pickNextForecast(world: WorldState): WeatherForecast {
 
   let event: ClimateEventType = 'heatwave';
   if (season === 'summer') {
-    event = roll < 0.56 ? 'heatwave' : roll < 0.86 || !isCoastal ? 'cloudburst' : 'storm_surge';
+    event = roll < 0.62 ? 'heatwave' : roll < 0.88 || !isCoastal ? 'cloudburst' : 'storm_surge';
   } else if (season === 'spring') {
-    event = roll < 0.62 || !isCoastal ? 'cloudburst' : roll < 0.85 ? 'storm_surge' : 'heatwave';
+    event = roll < 0.65 || !isCoastal ? 'cloudburst' : roll < 0.88 ? 'storm_surge' : 'heatwave';
   } else if (season === 'autumn') {
-    event = isCoastal && roll < 0.45 ? 'storm_surge' : roll < 0.85 ? 'cloudburst' : 'heatwave';
+    event = isCoastal && roll < 0.45 ? 'storm_surge' : roll < 0.78 ? 'cloudburst' : 'heatwave';
   } else {
-    event = isCoastal && roll < 0.45 ? 'storm_surge' : 'cloudburst';
+    // Winter: coastal storm surges or occasional cold-season rains (spaced wider on inland maps)
+    event = isCoastal && roll < 0.55 ? 'storm_surge' : 'cloudburst';
   }
 
+  const baseGap = season === 'winter' && !isCoastal ? 8 : 6;
   return {
     event,
-    daysUntil: 4 + Math.floor(rng() * 3),
+    daysUntil: baseGap + Math.floor(rng() * 4),
     durationDays: 1,
     label: EVENT_LABELS[event],
   };
@@ -108,12 +110,15 @@ export function stepClockAndWeather(world: WorldState): {
     }
   }
 
-  // Emergency dispatch cooldown & active cooling shelter relief countdown
+  // Emergency dispatch cooldown & active cooling shelter / flood pump relief countdowns
   if ((world.emergencyCooldownHours ?? 0) > 0) {
     world.emergencyCooldownHours = Math.max(0, (world.emergencyCooldownHours ?? 0) - 2);
   }
   if ((world.coolingReliefHours ?? 0) > 0) {
     world.coolingReliefHours = Math.max(0, (world.coolingReliefHours ?? 0) - 2);
+  }
+  if ((world.floodPumpReliefHours ?? 0) > 0) {
+    world.floodPumpReliefHours = Math.max(0, (world.floodPumpReliefHours ?? 0) - 2);
   }
 
   return { newDay, newMonth, newYear };
@@ -163,23 +168,41 @@ export function dispatchEmergencyAction(
       return { ok: false, message: `Needs §${cost} to deploy Emergency Flood Pumps` };
     }
     world.metrics.treasury -= cost;
+    world.floodPumpReliefHours = 12;
     world.emergencyCooldownHours = 12;
     let drained = 0;
+    let remainingBuiltFlooded = 0;
     for (let i = 0; i < world.waterDepth.length; i++) {
+      const t = world.tiles[i];
+      const isBuilt = t.zone !== 'none' || t.network !== 'none' || t.infra !== 'none';
+      // Clear 30% of sponge storage fill so Retention Ponds & Sponge Parks immediately regain headroom
+      if (world.retentionFill[i] > 0) {
+        world.retentionFill[i] = Math.max(0, world.retentionFill[i] * 0.7);
+      }
       if (world.waterDepth[i] > 0.05) {
         world.waterDepth[i] = Math.max(0, world.waterDepth[i] - 0.48);
-        if (world.waterDepth[i] < 0.45 && world.tiles[i].flooded) {
-          world.tiles[i].flooded = false;
-          world.tiles[i].floodedTicks = 0;
-          drained++;
+        if (world.waterDepth[i] < 0.45 && t.flooded) {
+          t.flooded = false;
+          t.floodedTicks = 0;
+          // Clear stale Flooded! banner immediately so Tile Inspector updates even while paused
+          if (t.bottlenecks && t.bottlenecks.length > 0) {
+            t.bottlenecks = t.bottlenecks.filter((b) => !b.startsWith('Flooded!'));
+            t.bottleneck = t.bottlenecks[0] ?? '';
+          } else if (t.bottleneck.startsWith('Flooded!')) {
+            t.bottleneck = '';
+          }
+          if (isBuilt) drained++;
         }
       }
+      if (t.flooded && isBuilt) {
+        remainingBuiltFlooded++;
+      }
     }
-    world.metrics.floodedTiles = Math.max(0, world.metrics.floodedTiles - drained);
-    world.metrics.resilienceScore = Math.min(100, world.metrics.resilienceScore + 5);
+    world.metrics.floodedTiles = remainingBuiltFlooded;
+    world.metrics.resilienceScore = Math.min(100, world.metrics.resilienceScore + 6);
     return {
       ok: true,
-      message: `Deployed Mobile Flood Pumps (-§${cost}) — drained ${drained > 0 ? `${drained} flooded tiles` : 'standing water'}!`,
+      message: `Deployed Mobile Flood Pumps (-§${cost}) — drained ${drained > 0 ? `${drained} flooded tiles` : 'standing water'} + 12h active pumping!`,
     };
   }
 

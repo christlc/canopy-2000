@@ -32,6 +32,7 @@ import { refreshDerivedSystems, stepSimulation } from '../sim/engine';
 import { issueGreenBond, repayGreenBond } from '../sim/systems/economy';
 import { dispatchEmergencyAction, triggerClimateEvent } from '../sim/systems/events';
 import { getStationInterchangePartners, getTileJobClassBreakdown, inspectCivicTile, isTileOnBusCorridor, queryTileRoutes } from '../sim/systems/mobility';
+import { isSunkenCanalTile } from '../sim/systems/hydrology';
 import { inspectEnergyTile } from '../sim/systems/energy';
 import { resolveDilemma } from '../sim/systems/dilemmas';
 import { createScenarioWorld, loadScenarioMedals } from '../sim/systems/scenarios';
@@ -937,6 +938,7 @@ export function getSelectedTileEntity(state: GameStoreState) {
     routeQuery: queryTileRoutes(state.world, idx),
     busCorridorActive: state.world.tiles[idx].infra === 'bus_stop' ? isTileOnBusCorridor(state.world, idx) : false,
     interchangePartners: getStationInterchangePartners(state.world, idx),
+    isSunkenCanal: isSunkenCanalTile(state.world, idx),
     civicInfo: inspectCivicTile(state.world, idx),
     energyInfo: inspectEnergyTile(state.world, idx),
     jobClassBreakdown: getTileJobClassBreakdown(state.world.tiles[idx]),

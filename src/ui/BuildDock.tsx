@@ -36,6 +36,7 @@ import {
 import { TOOL_CATALOG, type ToolCategory, type ToolId } from '../sim/types';
 import {
   BRIDGE_UPKEEP_MULT,
+  CARDINAL_DIRS,
   getToolLockReason,
   getToolTileCost,
   idxOf,
@@ -204,6 +205,26 @@ export function BuildDock() {
     isNetworkTool(activeTool) &&
     inBounds(hoveredTile.x, hoveredTile.y, world.size) &&
     world.elevation[idxOf(hoveredTile.x, hoveredTile.y, world.size)] === 0;
+  const hoveringSunkenCanal =
+    !dragRect &&
+    !dragPath &&
+    !invalidHint &&
+    !hoveringBridge &&
+    hoveredTile !== null &&
+    (activeTool === 'bike_greenway' || activeTool === 'pedestrian_plaza' || activeTool === 'sponge_park') &&
+    inBounds(hoveredTile.x, hoveredTile.y, world.size) &&
+    (() => {
+      const e = world.elevation[idxOf(hoveredTile.x, hoveredTile.y, world.size)];
+      if (e <= 0) return false;
+      for (const [dx, dy] of CARDINAL_DIRS) {
+        const nx = hoveredTile.x + dx;
+        const ny = hoveredTile.y + dy;
+        if (inBounds(nx, ny, world.size) && world.elevation[idxOf(nx, ny, world.size)] > e) {
+          return true;
+        }
+      }
+      return false;
+    })();
   const hoveredBridgeCost = hoveringBridge && hoveredTile
     ? getToolTileCost(world, hoveredTile.x, hoveredTile.y, activeTool)
     : spec.cost;
@@ -232,6 +253,10 @@ export function BuildDock() {
           ) : hoveringBridge ? (
             <span className="mono" style={{ color: '#0369a1', fontWeight: 700 }}>
               Water Bridge · §{hoveredBridgeCost} (vs §{spec.cost} land) · {BRIDGE_UPKEEP_MULT}× bridge upkeep
+            </span>
+          ) : hoveringSunkenCanal ? (
+            <span id="sunken-canal-preview" className="mono" style={{ color: '#0e7490', fontWeight: 700 }}>
+              Sunken Cloudburst Canal · 0.85m floodway · captures &amp; channels uphill runoff to rivers/ponds
             </span>
           ) : (
             <span>{spec.description}</span>
