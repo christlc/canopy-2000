@@ -64,9 +64,28 @@ export function TopBar() {
           id="btn-city-maps"
           className="city-name-btn"
           onClick={() => openDrawer('maps')}
-          title="Change city map, save or load"
+          title="Open Maps, New City & Save Slots"
         >
-          <span className="city-name-title">{world.cityName}</span>
+          <span className="city-name-title" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+            {world.cityName}
+            {world.mapPreset === 'demo_city' && (
+              <span
+                id="showcase-badge"
+                style={{
+                  fontSize: 9,
+                  fontWeight: 700,
+                  padding: '1px 5px',
+                  borderRadius: 999,
+                  background: '#ccfbf1',
+                  color: '#0f766e',
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.03em',
+                }}
+              >
+                Demo
+              </span>
+            )}
+          </span>
           <span className="city-name-sub">
             {SEASON_LABELS[clock.season]} D{clock.day} '{String(clock.year).slice(2)} · {hourStr}
             {speed === 0 && (
@@ -76,6 +95,15 @@ export function TopBar() {
             )}
           </span>
         </button>
+        <button
+          id="btn-new-city"
+          className="cap-pill"
+          style={{ fontSize: 10, padding: '3px 7px', flexShrink: 0 }}
+          onClick={() => openDrawer('maps')}
+          title="Start a brand-new city, pick a challenge scenario, or manage saves"
+        >
+          New City
+        </button>
       </div>
 
       <div className="kpi-strip">
@@ -83,7 +111,7 @@ export function TopBar() {
           id="btn-kpi-budget"
           className="kpi-chip"
           onClick={() => openDrawer('budget')}
-          title={`Municipal Budget & Green Bonds · Next payday in ${5 - ((clock.day - 1) % 5)} day(s)`}
+          title={`City Treasury (§) & Monthly Net Cashflow · Next payday in ${5 - ((clock.day - 1) % 5)} day(s) (Click for Budget)`}
         >
           <span className="kpi-val mono">§{m.treasury.toLocaleString()}</span>
           <span className={m.netCashflow >= 0 ? 'kpi-delta-pos mono' : 'kpi-delta-neg mono'}>
@@ -93,7 +121,7 @@ export function TopBar() {
 
         <div
           className="kpi-chip"
-          title={`Residents & Jobs · ${m.regionalConnections} active Regional Map-Edge Link(s)`}
+          title={`Total Residents & Job Openings · ${m.regionalConnections} active Regional Map-Edge Link(s)`}
         >
           <span className="kpi-label">Pop</span>
           <span className="kpi-val mono">{m.population.toLocaleString()}</span>
@@ -107,8 +135,8 @@ export function TopBar() {
           onClick={() => openDrawer('pulse')}
           title={
             m.population + m.jobs > 0
-              ? `Modal Split — Walk ${m.walkPct}% · Bike ${m.bikePct}% · Transit ${m.transitPct}% · Car ${m.carPct}% (Click for Transit Overview)`
-              : 'Modal Split — No active commuters yet'
+              ? `Green Mode = % of trips by Walk (${m.walkPct}%), Bike (${m.bikePct}%), or Transit (${m.transitPct}%) vs Car (${m.carPct}%)`
+              : 'Green Mode = % of non-car trips (Walk, Bike & Transit)'
           }
         >
           <div className="modal-header">
@@ -134,7 +162,7 @@ export function TopBar() {
             const st = useGameStore.getState();
             st.setLens(st.activeLens === 'energy' ? 'none' : 'energy');
           }}
-          title={`Clean Grid: ${m.powerGenMW} MW Gen / ${m.powerDemandMW} MW Demand · Battery ${m.batteryStoredMWh}/${m.batteryCapMWh} MWh (Click for Power Lens)`}
+          title={`Clean Power Grid: ${m.powerGenMW} MW Generated / ${m.powerDemandMW} MW Demand · Grid Battery Charge: ${m.batteryStoredMWh}/${m.batteryCapMWh} MWh (Click for Power Lens)`}
         >
           <Zap
             size={12}
@@ -145,7 +173,10 @@ export function TopBar() {
           <span className="kpi-val mono">{m.gridChargePct}%</span>
         </button>
 
-        <div className="kpi-chip" title="Overall Climate Resilience Score (0-100)">
+        <div
+          className="kpi-chip"
+          title="Climate Resilience (0–100): measures heat cooling, sponge-city flood safety, clean power & civic cover"
+        >
           <ShieldCheck size={12} color={m.resilienceScore >= 70 ? '#15803d' : '#d97706'} />
           <span className="kpi-label">Resil</span>
           <span className="kpi-val mono">{m.resilienceScore}</span>
@@ -155,7 +186,7 @@ export function TopBar() {
           id="btn-kpi-demand"
           className="demand-meter"
           onClick={() => openDrawer('pulse')}
-          title="Zone Demand: Green Res / Mixed-Use / Commerce / Eco-Industry (Click for RMCI Drivers)"
+          title="Zone Demand: R = Green Residential, M = Mixed-Use, C = Commerce, I = Eco-Industry (higher bar = stronger demand)"
         >
           {demandItems.map((d) => {
             const pct = Math.max(8, Math.min(100, Math.round((d.val + 100) / 2)));
@@ -181,8 +212,8 @@ export function TopBar() {
           onClick={() => openDrawer('pulse')}
           title={
             world.activeEvent !== 'clear'
-              ? `Active ${world.activeEvent.replace('_', ' ')} (${world.eventTicksRemaining}h remaining) · Avg ${m.avgCityTempC.toFixed(1)}°C`
-              : `Avg City Temp ${m.avgCityTempC.toFixed(1)}°C · Next: ${world.forecast.label} in ${world.forecast.daysUntil}d`
+              ? `Active ${world.activeEvent.replace('_', ' ')} (${world.eventTicksRemaining}h left) · Avg Temp ${m.avgCityTempC.toFixed(1)}°C`
+              : `Avg City Temp ${m.avgCityTempC.toFixed(1)}°C · Weather Forecast: ${world.forecast.label} arrives in ${world.forecast.daysUntil} day(s)`
           }
         >
           {world.activeEvent === 'heatwave' ? (
@@ -206,7 +237,7 @@ export function TopBar() {
             </span>
           ) : (
             <span style={{ opacity: 0.72, fontSize: 10 }}>
-              {world.forecast.daysUntil}d
+              in {world.forecast.daysUntil}d
             </span>
           )}
         </button>
@@ -280,9 +311,10 @@ export function TopBar() {
           id="btn-civic-drawer"
           className="civic-btn"
           onClick={() => (drawerOpen ? closeDrawer() : openDrawer('pulse'))}
+          title="Open City Hall — Advisors, Budget, Ordinances, Data & Maps"
         >
           <Bell size={12} />
-          <span>Civic</span>
+          <span>City Hall</span>
           {(hasCritical || hasWarning) && (
             <span className={`alert-dot ${hasCritical ? 'critical' : ''}`} />
           )}

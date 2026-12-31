@@ -742,7 +742,7 @@ export const TOOL_CATALOG: Record<Exclude<ToolId, 'none'>, ToolSpec> = {
     permeability: 0.25,
     retentionCap: 0.1,
     effectRadius: 4,
-    description: 'Low-cost electric bus shelter placed on Complete Streets. Great early-game transit bridge.',
+    description: 'Low-cost electric bus shelter (auto-lays a Street underneath if placed on open land). Great early transit bridge.',
     accentColor: '#0284c7',
   },
   tram_stop: {

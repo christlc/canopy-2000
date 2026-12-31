@@ -1,4 +1,4 @@
-import type { AdvisorMessage, CitizenPost, WorldState } from '../types';
+import { MILESTONE_TIERS, type AdvisorMessage, type CitizenPost, type WorldState } from '../types';
 
 export function stepAdvisorsAndFeed(world: WorldState): void {
   const { tiles, tileTemp, waterDepth, reach15Min, metrics, activeEvent, forecast, clock } = world;
@@ -321,10 +321,9 @@ export function stepAdvisorsAndFeed(world: WorldState): void {
   } else {
     let goalHint = 'Canopy Arcology unlocked!';
     if (!metrics.arcologyUnlocked) {
-      if (metrics.population < 120) {
-        goalHint = `Grow to 120 pop to reach Milestone Tier 1 (unlocks Tramways & Mayor's Hall + §350 grant).`;
-      } else if (metrics.population < 320) {
-        goalHint = `Grow to 320 pop to reach Milestone Tier 2 (unlocks Conservatory & Wetlands + §500 grant).`;
+      const nextTier = !world.sandboxMode ? MILESTONE_TIERS.find((t) => t.tier > world.milestoneTier) : undefined;
+      if (nextTier && nextTier.tier < 5 && metrics.population < 650) {
+        goalHint = `Grow to ${nextTier.minPop.toLocaleString()} pop for Tier ${nextTier.tier}: ${nextTier.title} (+§${nextTier.rewardGrant} base grant).`;
       } else {
         const missing: string[] = [];
         if (metrics.population < 2200) missing.push('2,200 pop');

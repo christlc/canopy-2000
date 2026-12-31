@@ -97,11 +97,11 @@ export function LensBar({ onRotate, onZoom, onResetCamera, onFollowVehicle }: Le
         {activeLens !== 'none' && (
           <>
             <div className="lens-divider" />
-            <button
+              <button
               id="btn-xray-toggle"
               className={`lens-btn ${xraySpotlight ? 'active' : ''}`}
               onClick={toggleXraySpotlight}
-              title="Restrict lens to a circular X-Ray spotlight under your cursor"
+              title="Spotlight mode: show this data lens only inside a circle around your cursor"
             >
               <ScanEye size={13} />
               <span>Cursor X-Ray</span>
@@ -136,14 +136,14 @@ export function LensBar({ onRotate, onZoom, onResetCamera, onFollowVehicle }: Le
           )}
           {activeLens === 'thermal' && (
             <>
-              <strong>Microclimate (°C)</strong>
+              <strong>Heat &amp; Cooling (°C)</strong>
               <div
                 className="legend-gradient"
                 style={{ background: 'linear-gradient(90deg, #0ea5e9, #10b981, #fbbf24, #ef4444)' }}
               />
               <div className="legend-labels">
                 <span>18°C Cool</span>
-                <span>38°C+ UHI</span>
+                <span>38°C+ Hot</span>
               </div>
               <div className="legend-live-stats mono" id="lens-live-stats">
                 Avg {m.avgCityTempC.toFixed(1)}°C · Peak {m.maxCityTempC.toFixed(1)}°C
@@ -168,7 +168,7 @@ export function LensBar({ onRotate, onZoom, onResetCamera, onFollowVehicle }: Le
           )}
           {activeLens === 'reach' && (
             <>
-              <strong>15-Min Isochrone</strong>
+              <strong>15-Min Travel Reach</strong>
               <div
                 className="legend-gradient"
                 style={{ background: 'linear-gradient(90deg, #10b981 0% 33%, #14b8a6 33% 66%, #38bdf8 66% 100%)' }}

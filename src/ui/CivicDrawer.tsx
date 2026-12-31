@@ -136,12 +136,12 @@ export function CivicDrawer() {
   };
 
   return (
-    <aside className="civic-drawer hud-panel" aria-label="Civic Hub Drawer">
+    <aside className="civic-drawer hud-panel" aria-label="City Hall Drawer">
       <div className="drawer-header">
         <strong style={{ fontFamily: 'var(--font-display)', fontSize: 15 }}>
-          Civic Hub — {world.cityName}
+          City Hall — {world.cityName}
         </strong>
-        <button id="btn-close-drawer" className="icon-btn" onClick={closeDrawer} title="Close Civic Hub (Esc)" aria-label="Close Civic Hub">
+        <button id="btn-close-drawer" className="icon-btn" onClick={closeDrawer} title="Close City Hall (Esc)" aria-label="Close City Hall">
           <X size={15} />
         </button>
       </div>
@@ -162,10 +162,32 @@ export function CivicDrawer() {
       <div className="drawer-body">
         {drawerTab === 'pulse' && (
           <>
+            <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
+              City Advisors
+            </div>
+            {world.advisors.map((adv) => (
+              <div key={adv.id} className={`advisor-card severity-${adv.severity}`}>
+                <div className="advisor-head">
+                  <span className="advisor-name">{adv.name}</span>
+                  <span className="advisor-role">{adv.role}</span>
+                </div>
+                <div className="advisor-text">{adv.text}</div>
+                {adv.targetTile !== undefined && (
+                  <button
+                    className="jump-link"
+                    onClick={() => jumpToTile(adv.targetTile!)}
+                  >
+                    <MapPin size={11} style={{ display: 'inline', marginRight: 3 }} />
+                    Jump to hotspot
+                  </button>
+                )}
+              </div>
+            ))}
+
             {/* RMCI Demand Drivers & Transit Overview */}
             <div id="pulse-demand-card" className="advisor-card">
               <div className="advisor-head">
-                <span className="advisor-name">RMCI Demand &amp; Transit Snapshot</span>
+                <span className="advisor-name">Zone Demand (RMCI) &amp; Transit</span>
                 <span className="advisor-role mono">
                   Jobs/Pop {m.population > 0 ? (m.jobs / m.population).toFixed(2) : '—'}
                 </span>
@@ -248,7 +270,10 @@ export function CivicDrawer() {
               <div style={{ fontSize: 9.5, fontWeight: 700, color: 'var(--ink-muted)', marginBottom: 2 }}>
                 Residents (§ {lowPct}% · §§ {midPct}% · §§§ {highPct}%)
               </div>
-              <div className="wealth-share-bar" title={`Residents: § ${lowPct}% · §§ ${midPct}% · §§§ ${highPct}%`}>
+              <div
+                className="wealth-share-bar"
+                title={`Residents: Working (§) ${lowPct}% · Middle (§§) ${midPct}% · Affluent (§§§) ${highPct}%`}
+              >
                 <div style={{ width: `${lowPct}%`, background: '#f59e0b' }} />
                 <div style={{ width: `${midPct}%`, background: '#14b8a6' }} />
                 <div style={{ width: `${highPct}%`, background: '#6366f1' }} />
@@ -292,28 +317,6 @@ export function CivicDrawer() {
                 ))}
               </div>
             </div>
-
-            <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
-              Civic Advisors
-            </div>
-            {world.advisors.map((adv) => (
-              <div key={adv.id} className={`advisor-card severity-${adv.severity}`}>
-                <div className="advisor-head">
-                  <span className="advisor-name">{adv.name}</span>
-                  <span className="advisor-role">{adv.role}</span>
-                </div>
-                <div className="advisor-text">{adv.text}</div>
-                {adv.targetTile !== undefined && (
-                  <button
-                    className="jump-link"
-                    onClick={() => jumpToTile(adv.targetTile!)}
-                  >
-                    <MapPin size={11} style={{ display: 'inline', marginRight: 3 }} />
-                    Jump to hotspot
-                  </button>
-                )}
-              </div>
-            ))}
 
             <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--ink-muted)', marginTop: 4 }}>
               Climate Stress Tests
@@ -408,15 +411,16 @@ export function CivicDrawer() {
                       id="budget-wealth-tax-share"
                       className="ledger-row"
                       style={{ fontSize: 9.5, color: 'var(--ink-muted)', paddingTop: 1, gap: 6, alignItems: 'baseline' }}
+                      title="Property tax revenue by social class: Working (W), Middle (M), Affluent (A)"
                     >
                       <span style={{ whiteSpace: 'nowrap' }}>By Class</span>
                       <span
                         className="mono"
                         style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: '0 5px' }}
                       >
-                        <span style={{ whiteSpace: 'nowrap' }}>§ {ledger.wealthTaxRev.low}</span>
-                        <span style={{ whiteSpace: 'nowrap' }}>§§ {ledger.wealthTaxRev.mid}</span>
-                        <span style={{ whiteSpace: 'nowrap' }}>§§§ {ledger.wealthTaxRev.high}</span>
+                        <span style={{ whiteSpace: 'nowrap' }}>W §{ledger.wealthTaxRev.low}</span>
+                        <span style={{ whiteSpace: 'nowrap' }}>M §{ledger.wealthTaxRev.mid}</span>
+                        <span style={{ whiteSpace: 'nowrap' }}>A §{ledger.wealthTaxRev.high}</span>
                       </span>
                     </div>
                   )}
@@ -718,81 +722,173 @@ export function CivicDrawer() {
 
         {drawerTab === 'maps' && (
           <>
-            {/* Editable City Charter Name */}
-            <div className="map-config-box" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-              <input
-                id="input-city-name"
-                type="text"
-                maxLength={24}
-                placeholder={world.cityName}
-                value={cityDraft}
-                onChange={(e) => setCityDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && cityDraft.trim()) {
-                    renameCity(cityDraft);
-                    setCityDraft('');
-                  }
-                }}
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  padding: '4px 8px',
-                  fontSize: 11.5,
-                  borderRadius: 5,
-                  border: '1px solid var(--border-hairline)',
-                  background: '#ffffff',
-                }}
-              />
-              <button
-                id="btn-rename-city"
-                className="action-btn"
-                style={{ padding: '4px 9px', fontSize: 11 }}
-                disabled={!cityDraft.trim()}
-                onClick={() => {
-                  renameCity(cityDraft);
-                  setCityDraft('');
-                }}
-              >
-                Rename City
-              </button>
+            {/* New Map Size & Parcel Configurator — immediately visible when clicking New City */}
+            <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
+              Start New City / Map Preset
+            </div>
+            <div className="map-config-box">
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 11, fontWeight: 700 }}>Map Scale</span>
+                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                  <button
+                    id="btn-size-32"
+                    className={`cap-pill ${newMapSize === 32 ? 'active' : ''}`}
+                    onClick={() => setNewMapSize(32)}
+                    title="Compact 32×32 valley — ideal for a quick diorama (all tiles open)"
+                  >
+                    32×32
+                  </button>
+                  <button
+                    id="btn-size-48"
+                    className={`cap-pill ${newMapSize === 48 ? 'active' : ''}`}
+                    onClick={() => setNewMapSize(48)}
+                    title="Large 48×48 metropolis with 3×3 purchasable expansion parcels"
+                  >
+                    48×48
+                  </button>
+                  <button
+                    id="btn-size-64"
+                    className={`cap-pill ${newMapSize === 64 ? 'active' : ''}`}
+                    onClick={() => setNewMapSize(64)}
+                    title="Expansive 64×64 regional watershed with purchasable expansion sectors"
+                  >
+                    64×64 Region
+                  </button>
+                </div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginTop: 6 }}>
+                <span style={{ fontSize: 11, fontWeight: 700 }}>Economy</span>
+                <div style={{ display: 'flex', gap: 4 }}>
+                  {DIFFICULTY_ORDER.map((diff) => (
+                    <button
+                      key={diff}
+                      id={`btn-new-diff-${diff}`}
+                      className={`cap-pill ${newDifficulty === diff ? 'active' : ''}`}
+                      onClick={() => setNewDifficulty(diff)}
+                      title={DIFFICULTY_PROFILES[diff].subtitle}
+                    >
+                      {DIFFICULTY_PROFILES[diff].label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="mono" style={{ fontSize: 10, color: 'var(--ink-muted)', marginTop: 4 }}>
+                Start §{DIFFICULTY_PROFILES[newDifficulty].startingTreasury.toLocaleString()} · Tax{' '}
+                {Math.round(DIFFICULTY_PROFILES[newDifficulty].taxMult * 100)}% · Upkeep{' '}
+                {Math.round(DIFFICULTY_PROFILES[newDifficulty].upkeepMult * 100)}%
+              </div>
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 11, color: 'var(--ink-secondary)', marginTop: 6 }}>
+                {newMapSize > 32 && (
+                  <label
+                    style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}
+                    title="Unlock all map expansion parcels immediately instead of buying outer sectors"
+                  >
+                    <input
+                      id="chk-all-parcels"
+                      type="checkbox"
+                      checked={newAllParcels}
+                      onChange={(e) => setNewAllParcels(e.target.checked)}
+                    />
+                    All Parcels Open
+                  </label>
+                )}
+                <label
+                  style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}
+                  title="Unlock all transit modes, civic landmarks & expansion parcels from Day 1"
+                >
+                  <input
+                    id="chk-new-sandbox"
+                    type="checkbox"
+                    checked={newSandbox}
+                    onChange={(e) => setNewSandbox(e.target.checked)}
+                  />
+                  Sandbox Mode
+                </label>
+                <label
+                  style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}
+                  title="Pause Day 1 so you can freely raise hills or carve canals at §0 cost before founding your city"
+                >
+                  <input
+                    id="chk-new-terraform"
+                    type="checkbox"
+                    checked={newTerraform}
+                    onChange={(e) => setNewTerraform(e.target.checked)}
+                  />
+                  Sculpt Terrain First (§0)
+                </label>
+              </div>
             </div>
 
-            {/* 5-Tier City Milestone Ladder + Sandbox Toggle */}
-            <div className="advisor-card">
-              <div className="advisor-head">
-                <span className="advisor-name" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                  <Sparkles size={13} color="#d97706" />
-                  Milestone Ladder (Tier {world.milestoneTier}/5)
-                </span>
+            {MAP_PRESETS.map((preset) => (
+              <div key={preset.id} className="ordinance-row">
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: 12.5 }}>{preset.name}</div>
+                  <div style={{ fontSize: 11, color: 'var(--ink-secondary)', marginTop: 2 }}>
+                    {preset.subtitle}
+                  </div>
+                </div>
                 <button
-                  id="btn-toggle-sandbox"
-                  className={`ordinance-toggle ${world.sandboxMode ? 'on' : ''}`}
-                  style={{ padding: '2px 8px', fontSize: 10 }}
-                  onClick={toggleSandboxMode}
-                  title="Sandbox unlocks all tools, landmarks & free parcel expansion immediately"
+                  id={`preset-${preset.id}`}
+                  className="action-btn"
+                  onClick={() =>
+                    loadPreset(
+                      preset.id,
+                      preset.seed,
+                      preset.id === 'demo_city' ? 32 : newMapSize,
+                      {
+                        allParcelsOpen: preset.id === 'demo_city' || newMapSize <= 32 ? true : newAllParcels,
+                        sandboxMode: preset.id === 'demo_city' ? true : newSandbox,
+                        difficulty: newDifficulty,
+                        terraformMode: preset.id === 'demo_city' ? false : newTerraform,
+                      }
+                    )
+                  }
                 >
-                  {world.sandboxMode ? 'Sandbox ON' : 'Career Mode'}
+                  Launch
                 </button>
               </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11, marginTop: 4 }}>
-                {MILESTONE_TIERS.map((tier) => {
-                  const unlocked = world.sandboxMode || world.unlockedLandmarks.includes(tier.landmark);
-                  return (
-                    <div key={tier.tier} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: 5, color: unlocked ? '#15803d' : 'var(--ink-secondary)' }}>
-                        {unlocked ? <CheckCircle2 size={12} color="#15803d" /> : <Lock size={11} color="#94a3b8" />}
-                        <strong>T{tier.tier}</strong> {tier.title} · {TOOL_CATALOG[tier.landmark].shortName}
-                      </span>
-                      <span className="mono" style={{ fontSize: 10, color: unlocked ? '#15803d' : 'var(--ink-muted)' }}>
-                        {unlocked ? 'Unlocked' : `${Math.min(m.population, tier.minPop)}/${tier.minPop} Pop`}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
+            ))}
 
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            {/* 3 Playable Challenge Scenarios */}
+            <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--ink-muted)', marginTop: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
+              <Trophy size={12} color="#d97706" /> Challenge Scenarios
+            </div>
+            {SCENARIO_CATALOG.map((sc) => {
+              const medal = scenarioMedals[sc.id];
+              return (
+                <div key={sc.id} className="ordinance-row">
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span style={{ fontWeight: 700, fontSize: 12 }}>{sc.title}</span>
+                      <span className="mono" style={{ fontSize: 9.5, color: 'var(--ink-muted)' }}>
+                        {sc.difficulty} · {sc.mapSize}×{sc.mapSize}
+                      </span>
+                      {medal !== 'none' && (
+                        <span className={`medal-pill small medal-${medal}`}>
+                          <Award size={10} /> {medal}
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ fontSize: 10.5, color: 'var(--ink-secondary)', marginTop: 2 }}>
+                      {sc.subtitle}
+                    </div>
+                    <div className="mono" style={{ fontSize: 10, color: 'var(--accent-tram)', marginTop: 3 }}>
+                      {sc.goalSummary}
+                    </div>
+                  </div>
+                  <button
+                    id={`btn-scenario-${sc.id}`}
+                    className="action-btn primary"
+                    style={{ padding: '5px 9px', fontSize: 11 }}
+                    onClick={() => launchScenario(sc.id)}
+                  >
+                    Play
+                  </button>
+                </div>
+              );
+            })}
+
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 }}>
               <span style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
                 Save Slots &amp; JSON
               </span>
@@ -865,156 +961,79 @@ export function CivicDrawer() {
               })}
             </div>
 
-            {/* 3 Playable Challenge Scenarios */}
-            <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--ink-muted)', marginTop: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
-              <Trophy size={12} color="#d97706" /> Challenge Scenarios
-            </div>
-            {SCENARIO_CATALOG.map((sc) => {
-              const medal = scenarioMedals[sc.id];
-              return (
-                <div key={sc.id} className="ordinance-row">
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <span style={{ fontWeight: 700, fontSize: 12 }}>{sc.title}</span>
-                      <span className="mono" style={{ fontSize: 9.5, color: 'var(--ink-muted)' }}>
-                        {sc.difficulty} · {sc.mapSize}×{sc.mapSize}
-                      </span>
-                      {medal !== 'none' && (
-                        <span className={`medal-pill small medal-${medal}`}>
-                          <Award size={10} /> {medal}
-                        </span>
-                      )}
-                    </div>
-                    <div style={{ fontSize: 10.5, color: 'var(--ink-secondary)', marginTop: 2 }}>
-                      {sc.subtitle}
-                    </div>
-                    <div className="mono" style={{ fontSize: 10, color: 'var(--accent-tram)', marginTop: 3 }}>
-                      {sc.goalSummary}
-                    </div>
-                  </div>
-                  <button
-                    id={`btn-scenario-${sc.id}`}
-                    className="action-btn primary"
-                    style={{ padding: '5px 9px', fontSize: 11 }}
-                    onClick={() => launchScenario(sc.id)}
-                  >
-                    Play
-                  </button>
-                </div>
-              );
-            })}
-
-            {/* New Map Size & Parcel Configurator */}
-            <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--ink-muted)', marginTop: 4 }}>
-              Start New Map / Preset
-            </div>
-            <div className="map-config-box">
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
-                <span style={{ fontSize: 11, fontWeight: 700 }}>Map Scale</span>
-                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                  <button
-                    id="btn-size-32"
-                    className={`cap-pill ${newMapSize === 32 ? 'active' : ''}`}
-                    onClick={() => setNewMapSize(32)}
-                  >
-                    32×32
-                  </button>
-                  <button
-                    id="btn-size-48"
-                    className={`cap-pill ${newMapSize === 48 ? 'active' : ''}`}
-                    onClick={() => setNewMapSize(48)}
-                  >
-                    48×48
-                  </button>
-                  <button
-                    id="btn-size-64"
-                    className={`cap-pill ${newMapSize === 64 ? 'active' : ''}`}
-                    onClick={() => setNewMapSize(64)}
-                  >
-                    64×64 Region
-                  </button>
-                </div>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginTop: 6 }}>
-                <span style={{ fontSize: 11, fontWeight: 700 }}>Economy</span>
-                <div style={{ display: 'flex', gap: 4 }}>
-                  {DIFFICULTY_ORDER.map((diff) => (
-                    <button
-                      key={diff}
-                      id={`btn-new-diff-${diff}`}
-                      className={`cap-pill ${newDifficulty === diff ? 'active' : ''}`}
-                      onClick={() => setNewDifficulty(diff)}
-                    >
-                      {DIFFICULTY_PROFILES[diff].label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="mono" style={{ fontSize: 10, color: 'var(--ink-muted)', marginTop: 4 }}>
-                Start §{DIFFICULTY_PROFILES[newDifficulty].startingTreasury.toLocaleString()} · Tax{' '}
-                {Math.round(DIFFICULTY_PROFILES[newDifficulty].taxMult * 100)}% · Upkeep{' '}
-                {Math.round(DIFFICULTY_PROFILES[newDifficulty].upkeepMult * 100)}%
-              </div>
-              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 11, color: 'var(--ink-secondary)', marginTop: 6 }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
-                  <input
-                    id="chk-all-parcels"
-                    type="checkbox"
-                    checked={newAllParcels}
-                    onChange={(e) => setNewAllParcels(e.target.checked)}
-                  />
-                  All Parcels Open
-                </label>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
-                  <input
-                    id="chk-new-sandbox"
-                    type="checkbox"
-                    checked={newSandbox}
-                    onChange={(e) => setNewSandbox(e.target.checked)}
-                  />
-                  Sandbox Mode
-                </label>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
-                  <input
-                    id="chk-new-terraform"
-                    type="checkbox"
-                    checked={newTerraform}
-                    onChange={(e) => setNewTerraform(e.target.checked)}
-                  />
-                  Sculpt Terrain First (§0)
-                </label>
-              </div>
-            </div>
-
-            {MAP_PRESETS.map((preset) => (
-              <div key={preset.id} className="ordinance-row">
-                <div>
-                  <div style={{ fontWeight: 700, fontSize: 12.5 }}>{preset.name}</div>
-                  <div style={{ fontSize: 11, color: 'var(--ink-secondary)', marginTop: 2 }}>
-                    {preset.subtitle}
-                  </div>
-                </div>
+            {/* 5-Tier City Milestone Ladder + Sandbox Toggle */}
+            <div className="advisor-card" style={{ marginTop: 4 }}>
+              <div className="advisor-head">
+                <span className="advisor-name" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                  <Sparkles size={13} color="#d97706" />
+                  Milestone Ladder (Tier {world.milestoneTier}/5)
+                </span>
                 <button
-                  id={`preset-${preset.id}`}
-                  className="action-btn"
-                  onClick={() =>
-                    loadPreset(
-                      preset.id,
-                      preset.seed,
-                      preset.id === 'demo_city' ? 32 : newMapSize,
-                      {
-                        allParcelsOpen: preset.id === 'demo_city' || newMapSize <= 32 ? true : newAllParcels,
-                        sandboxMode: preset.id === 'demo_city' ? true : newSandbox,
-                        difficulty: newDifficulty,
-                        terraformMode: preset.id === 'demo_city' ? false : newTerraform,
-                      }
-                    )
-                  }
+                  id="btn-toggle-sandbox"
+                  className={`ordinance-toggle ${world.sandboxMode ? 'on' : ''}`}
+                  style={{ padding: '2px 8px', fontSize: 10 }}
+                  onClick={toggleSandboxMode}
+                  title="Sandbox unlocks all tools, landmarks & free parcel expansion immediately"
                 >
-                  Launch
+                  {world.sandboxMode ? 'Sandbox ON' : 'Career Mode'}
                 </button>
               </div>
-            ))}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11, marginTop: 4 }}>
+                {MILESTONE_TIERS.map((tier) => {
+                  const unlocked = world.sandboxMode || world.unlockedLandmarks.includes(tier.landmark);
+                  return (
+                    <div key={tier.tier} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 5, color: unlocked ? '#15803d' : 'var(--ink-secondary)' }}>
+                        {unlocked ? <CheckCircle2 size={12} color="#15803d" /> : <Lock size={11} color="#94a3b8" />}
+                        <strong>T{tier.tier}</strong> {tier.title} · {TOOL_CATALOG[tier.landmark].shortName}
+                      </span>
+                      <span className="mono" style={{ fontSize: 10, color: unlocked ? '#15803d' : 'var(--ink-muted)' }}>
+                        {unlocked ? 'Unlocked' : `${Math.min(m.population, tier.minPop)}/${tier.minPop} Pop`}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Editable City Charter Name */}
+            <div className="map-config-box" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <input
+                id="input-city-name"
+                type="text"
+                maxLength={24}
+                placeholder={world.cityName}
+                value={cityDraft}
+                onChange={(e) => setCityDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && cityDraft.trim()) {
+                    renameCity(cityDraft);
+                    setCityDraft('');
+                  }
+                }}
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  padding: '4px 8px',
+                  fontSize: 11.5,
+                  borderRadius: 5,
+                  border: '1px solid var(--border-hairline)',
+                  background: '#ffffff',
+                }}
+              />
+              <button
+                id="btn-rename-city"
+                className="action-btn"
+                style={{ padding: '4px 9px', fontSize: 11 }}
+                disabled={!cityDraft.trim()}
+                onClick={() => {
+                  renameCity(cityDraft);
+                  setCityDraft('');
+                }}
+              >
+                Rename City
+              </button>
+            </div>
           </>
         )}
       </div>

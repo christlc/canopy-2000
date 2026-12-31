@@ -477,12 +477,40 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     }
 
     refreshDerivedSystems(state.world, result.terrainChanged);
-    const covenantToast =
-      state.activeTool === 'affordable_covenant'
-        ? state.affordableBrushMode === 'lock'
+    const isZone =
+      state.activeTool === 'green_res' ||
+      state.activeTool === 'mixed_use' ||
+      state.activeTool === 'commercial_hub' ||
+      state.activeTool === 'eco_industry';
+    let actionToast: string | null = null;
+    if (state.activeTool === 'affordable_covenant') {
+      actionToast =
+        state.affordableBrushMode === 'lock'
           ? 'Locked 1 lot under Affordable (§) Covenant'
-          : 'Unlocked Affordable (§) Covenant on 1 lot'
-        : null;
+          : 'Unlocked Affordable (§) Covenant on 1 lot';
+    } else if (isZone && !isDrag) {
+      const needsFreight = state.activeTool === 'eco_industry';
+      const dirs = [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ];
+      const hasRoad = dirs.some(([dx, dy]) => {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= state.world.size || ny >= state.world.size) return false;
+        const nt = state.world.tiles[idxOf(nx, ny, state.world.size)];
+        return needsFreight
+          ? nt.network === 'complete_street' || nt.network === 'tram_avenue' || Boolean(nt.sharedStreet)
+          : nt.network !== 'none';
+      });
+      if (!hasRoad) {
+        actionToast = needsFreight
+          ? 'Tip: connect a Street or Tramway next to Eco-Industry for freight access'
+          : 'Tip: connect a Street, Bikeway, or Plaza next to zoned lots so buildings can grow';
+      }
+    }
     const foundedToast = exitedTerraform ? `Founded ${state.world.cityName}! Day 1 clock started.` : null;
     set((s) => ({
       version: s.version + 1,
@@ -491,7 +519,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       speed: exitedTerraform && s.speed === 0 ? 1 : s.speed,
       undoStack,
       redoStack: [],
-      toast: covenantToast ?? foundedToast,
+      toast: foundedToast ?? actionToast,
     }));
   },
 
@@ -504,6 +532,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     let applied = 0;
     let terrainChanged = false;
     let lastReason: string | undefined;
+    const placedCoords: Array<{ x: number; y: number }> = [];
 
     for (let y = rect.minY; y <= rect.maxY; y++) {
       for (let x = rect.minX; x <= rect.maxX; x++) {
@@ -513,6 +542,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         });
         if (res.changed) {
           applied++;
+          placedCoords.push({ x, y });
           if (res.terrainChanged) terrainChanged = true;
         } else if (res.reason) {
           lastReason = res.reason;
@@ -534,12 +564,42 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     else soundEngine.playZoneStamp();
 
     refreshDerivedSystems(state.world, terrainChanged);
-    const covenantToast =
-      state.activeTool === 'affordable_covenant'
-        ? state.affordableBrushMode === 'lock'
+    const isZone =
+      state.activeTool === 'green_res' ||
+      state.activeTool === 'mixed_use' ||
+      state.activeTool === 'commercial_hub' ||
+      state.activeTool === 'eco_industry';
+    let actionToast: string | null = null;
+    if (state.activeTool === 'affordable_covenant') {
+      actionToast =
+        state.affordableBrushMode === 'lock'
           ? `Locked ${applied} ${applied === 1 ? 'lot' : 'lots'} under Affordable (§) Covenant`
-          : `Unlocked Affordable (§) Covenant on ${applied} ${applied === 1 ? 'lot' : 'lots'}`
-        : null;
+          : `Unlocked Affordable (§) Covenant on ${applied} ${applied === 1 ? 'lot' : 'lots'}`;
+    } else if (isZone) {
+      const needsFreight = state.activeTool === 'eco_industry';
+      const dirs = [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ];
+      const anyConnected = placedCoords.some(({ x, y }) =>
+        dirs.some(([dx, dy]) => {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= state.world.size || ny >= state.world.size) return false;
+          const nt = state.world.tiles[idxOf(nx, ny, state.world.size)];
+          return needsFreight
+            ? nt.network === 'complete_street' || nt.network === 'tram_avenue' || Boolean(nt.sharedStreet)
+            : nt.network !== 'none';
+        })
+      );
+      if (!anyConnected) {
+        actionToast = needsFreight
+          ? 'Tip: connect a Street or Tramway next to Eco-Industry for freight access'
+          : 'Tip: connect a Street, Bikeway, or Plaza next to zoned lots so buildings can grow';
+      }
+    }
     const foundedToast = exitedTerraform ? `Founded ${state.world.cityName}! Day 1 clock started.` : null;
     set((s) => ({
       version: s.version + 1,
@@ -548,7 +608,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       speed: exitedTerraform && s.speed === 0 ? 1 : s.speed,
       undoStack: [...s.undoStack.slice(-(MAX_HISTORY - 1)), snapshot],
       redoStack: [],
-      toast: covenantToast ?? foundedToast,
+      toast: foundedToast ?? actionToast,
     }));
   },
 

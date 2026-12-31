@@ -1035,7 +1035,9 @@ export function stepGrowth(world: WorldState): void {
         blockers.push(
           distressCause
             ? 'Dilapidated — damaged by sustained power, flood, or heat distress (restore utilities & drainage to rehabilitate)'
-            : 'Dilapidated — property values slipped (restore Land Value, remove § NIMBY clash, or add Parks)'
+            : friction >= 35
+              ? 'Dilapidated — property values slipped (buffer nearby §/dilapidated clash with Parks or §§ Mixed-Use)'
+              : 'Dilapidated — property values slipped (boost Land Value with Parks, Plazas, or Civic access)'
         );
       }
       if (finalWealth === 3 && friction >= 45) {
