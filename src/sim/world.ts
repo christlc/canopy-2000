@@ -1045,7 +1045,7 @@ export function deserializeWorld(data: SerializedWorld): WorldState {
     ? { ...data.connectedNeighbors }
     : { north: false, east: false, south: false, west: false };
   world.tradeContracts = data.tradeContracts
-    ? { ...world.tradeContracts }
+    ? { ...world.tradeContracts, ...data.tradeContracts }
     : { power_export: false, rail_pact: false, flood_mutual_aid: false, eco_freight: false };
   world.activeDilemma = data.activeDilemma ? { ...data.activeDilemma } : null;
   world.dilemmaCooldownTicks = data.dilemmaCooldownTicks ?? 48;

@@ -636,8 +636,15 @@ describe('Pass B Deep Loop: Parcels, Milestones, Landmarks, Trade, Dilemmas, Sce
 
     const incomeBase = demo.metrics.monthlyIncome;
     demo.tradeContracts.eco_freight = true;
+    demo.tradeContracts.flood_mutual_aid = true;
     refreshDerivedSystems(demo, false);
     expect(demo.metrics.monthlyIncome).toBeGreaterThan(incomeBase);
+
+    // Active trade contracts must persist through JSON save/load round-trips
+    const reloadedTrade = deserializeWorld(serializeWorld(demo));
+    expect(reloadedTrade.tradeContracts.eco_freight).toBe(true);
+    expect(reloadedTrade.tradeContracts.flood_mutual_aid).toBe(true);
+    expect(reloadedTrade.tradeContracts.power_export).toBe(false);
 
     // Dilemma resolution updates treasury/ordinance and clears activeDilemma
     demo.activeDilemma = DILEMMA_CATALOG[0]; // wetland_resort
