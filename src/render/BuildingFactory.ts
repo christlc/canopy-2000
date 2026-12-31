@@ -1800,7 +1800,8 @@ export class CityMeshRenderer {
 
     const tier = tile.tier;
     const v = tile.variant;
-    const hash = Math.abs(x * 19 + y * 37 + v * 11);
+    // Strong 2D spatial hash prevents diagonal repetition stripes on large 64x64 cities
+    const hash = (((x + 1) * 73856093) ^ ((y + 1) * 19349663) ^ ((v + 1) * 83492791)) >>> 0;
     const wealth = tile.wealth ?? (tier >= 3 ? 2 : 1);
     const dilap = Boolean(tile.dilapidated);
     const wallTint = (idxOffset: number = 0): number =>
@@ -1813,7 +1814,7 @@ export class CityMeshRenderer {
     lot.rotation.y = (hash % 4) * (Math.PI / 2);
     g.add(lot);
 
-    // ==================== 1. GREEN RESIDENTIAL (3 Archetypes) ====================
+    // ==================== 1. GREEN RESIDENTIAL (5 Archetypes) ====================
     if (tile.zone === 'green_res') {
       const yard = new THREE.Mesh(
         new THREE.BoxGeometry(0.95, 0.02, 0.95),
@@ -1824,7 +1825,7 @@ export class CityMeshRenderer {
       lot.add(yard);
       this.addContactAO(lot, 0.88, 0.86, 0, -0.02);
 
-      const archetype = hash % 3;
+      const archetype = (hash >>> 2) % 5;
       const resStyles: FacadeStyle[] =
         wealth === 1
           ? ['brick', 'plaster']
@@ -1879,32 +1880,114 @@ export class CityMeshRenderer {
         return g;
       }
 
-      // Archetype C: Stepped Mass-Timber Eco-Terraces (Nordic cedar cascading garden balconies!)
-      const h1 = 0.22 + tier * 0.14;
-      const baseStyle: FacadeStyle = wealth === 1 ? 'brick' : wealth === 3 ? 'deco_stone' : 'cedar';
-      this.addFacadeBox(lot, 0.76, h1, 0.7, 0, 0.02 + h1 * 0.5, -0.04, baseStyle, wallTint(0), 0xc7bba8, 0.76);
-      this.addParapetRoof(lot, 0.76, 0.7, 0.02 + h1, 0, -0.04, wealth === 3 ? 0xb89660 : 0x7c5838, dilap ? 0x6d7464 : 0x4ca657);
+      if (archetype === 2) {
+        // Archetype C: Stepped Mass-Timber Eco-Terraces (Nordic cedar cascading garden balconies!)
+        const h1 = 0.22 + tier * 0.14;
+        const baseStyle: FacadeStyle = wealth === 1 ? 'brick' : wealth === 3 ? 'deco_stone' : 'cedar';
+        this.addFacadeBox(lot, 0.76, h1, 0.7, 0, 0.02 + h1 * 0.5, -0.04, baseStyle, wallTint(0), 0xc7bba8, 0.76);
+        this.addParapetRoof(lot, 0.76, 0.7, 0.02 + h1, 0, -0.04, wealth === 3 ? 0xb89660 : 0x7c5838, dilap ? 0x6d7464 : 0x4ca657);
 
-      if (tier >= 2) {
-        const h2 = 0.22 + (tier - 1) * 0.14;
-        this.addFacadeBox(lot, 0.62, h2, 0.44, -0.05, 0.02 + h1 + h2 * 0.5, -0.15, wealth === 3 ? 'glass' : 'plaster', wallTint(1), 0xd8cfc0, 0.76);
-        this.addParapetRoof(lot, 0.62, 0.44, 0.02 + h1 + h2, -0.05, -0.15, 0xe2d8c8, dilap ? 0x6d7464 : 0x3f9650);
-        // Timber pergola on upper deck
-        const perg = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.025, 0.26), this.getMat(0x9a6b42, 0.75));
-        perg.position.set(-0.05, 0.02 + h1 + h2 + 0.1, -0.15);
-        lot.add(perg);
-        this.addTree(lot, 0.22, 0.18, 0.62, season, v + 2, 0.02 + h1);
-      } else {
-        this.addRooftopStory(lot, tier, v, 0.02 + h1, 0.7, 0.64, season);
+        if (tier >= 2) {
+          const h2 = 0.22 + (tier - 1) * 0.14;
+          this.addFacadeBox(lot, 0.62, h2, 0.44, -0.05, 0.02 + h1 + h2 * 0.5, -0.15, wealth === 3 ? 'glass' : 'plaster', wallTint(1), 0xd8cfc0, 0.76);
+          this.addParapetRoof(lot, 0.62, 0.44, 0.02 + h1 + h2, -0.05, -0.15, 0xe2d8c8, dilap ? 0x6d7464 : 0x3f9650);
+          // Timber pergola on upper deck
+          const perg = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.025, 0.26), this.getMat(0x9a6b42, 0.75));
+          perg.position.set(-0.05, 0.02 + h1 + h2 + 0.1, -0.15);
+          lot.add(perg);
+          this.addTree(lot, 0.22, 0.18, 0.62, season, v + 2, 0.02 + h1);
+        } else {
+          this.addRooftopStory(lot, tier, v, 0.02 + h1, 0.7, 0.64, season);
+        }
+        this.addTree(lot, -0.32, 0.34, 0.76, season, v, 0.02);
+        return g;
       }
-      this.addTree(lot, -0.32, 0.34, 0.76, season, v, 0.02);
+
+      if (archetype === 3) {
+        // Archetype D: Staggered 3-Unit Rowhouse Terrace (classic walkable neighborhood brownstone/cottage trio!)
+        const widths = [0.25, 0.26, 0.25];
+        const xs = [-0.27, 0, 0.27];
+        const zOffs = [-0.08, -0.02, -0.1];
+        for (let k = 0; k < 3; k++) {
+          const hk = 0.22 + tier * 0.17 + (k === 1 ? 0.07 : k === 2 ? -0.03 : 0);
+          const st = resStyles[(hash + k) % resStyles.length];
+          this.addFacadeBox(lot, widths[k], hk, 0.56, xs[k], 0.02 + hk * 0.5, zOffs[k], st, wallTint(k), 0xd8cfc0, 0.78);
+          if (wealth === 3) {
+            // Affluent mansard/copper parapet crown
+            this.addParapetRoof(lot, widths[k], 0.56, 0.02 + hk, xs[k], zOffs[k], 0xb89660, 0x2d705d);
+          } else if (k === 1) {
+            this.addGableRoof(lot, widths[k], 0.56, 0.15, 0.02 + hk, xs[k], zOffs[k], roofColor(k), false);
+          } else {
+            this.addParapetRoof(lot, widths[k], 0.56, 0.02 + hk, xs[k], zOffs[k], 0xe2d8c8, dilap ? 0x6f7566 : 0x4ea358);
+          }
+        }
+        // Front garden hedge & street tree
+        const hedge = new THREE.Mesh(
+          new THREE.BoxGeometry(0.76, 0.07, 0.08),
+          this.getMat(dilap ? 0x6d7464 : 0x2f855a, 0.88)
+        );
+        hedge.position.set(0, 0.055, 0.34);
+        lot.add(hedge);
+        this.addTree(lot, 0.34, 0.34, 0.64, season, v + 4, 0.02);
+        return g;
+      }
+
+      // Archetype E: Biophilic Eco-Pavilion (Tier 1-2 Timber A-Frame/Hip Cabin; Tier 3-4 Hexagonal Garden Tower!)
+      if (tier <= 2) {
+        const hCab = 0.22 + tier * 0.14;
+        const style = wealth === 1 ? 'plaster' : 'cedar';
+        this.addFacadeBox(lot, 0.62, hCab, 0.58, 0, 0.02 + hCab * 0.5, -0.04, style, wallTint(0), 0xc7bba8, 0.78);
+        // Sculpted pyramid hip roof
+        const hip = new THREE.Mesh(
+          new THREE.ConeGeometry(0.49, 0.26, 4),
+          this.getMat(roofColor(1), 0.72)
+        );
+        hip.rotation.y = Math.PI / 4;
+        hip.position.set(0, 0.02 + hCab + 0.13, -0.04);
+        hip.castShadow = true;
+        lot.add(hip);
+        // Wrap-around timber veranda
+        const veranda = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.035, 0.72), this.getMat(0xa6794f, 0.82));
+        veranda.position.set(0, 0.04, -0.02);
+        lot.add(veranda);
+        this.addTree(lot, -0.34, 0.32, 0.82, season, v + 2, 0.02);
+        this.addTree(lot, 0.34, -0.32, 0.72, season, v + 6, 0.02);
+        return g;
+      }
+
+      // Tier 3-4 Hexagonal Biophilic Garden Tower (distinct curved silhouette on dense residential grids!)
+      const hHex = 0.32 + tier * 0.22;
+      const hexStyle: FacadeStyle = wealth === 3 ? 'deco_stone' : wealth === 1 ? 'brick' : 'sage_stucco';
+      const hexSideMat = this.getFacadeMat(hexStyle, wallTint(0), 0.72, storiesForHeight(hHex));
+      const hexCapMat = this.getMat(dilap ? 0x6f7566 : 0x4ca657, 0.82);
+      const hexTower = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.34, 0.39, hHex, 6),
+        [hexSideMat, hexCapMat, hexCapMat]
+      );
+      hexTower.position.set(0, 0.02 + hHex * 0.5, 0);
+      hexTower.castShadow = true;
+      hexTower.receiveShadow = true;
+      lot.add(hexTower);
+      // Cascading timber balcony collar mid-tower
+      const collar = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.42, 0.42, 0.04, 6),
+        this.getMat(wealth === 3 ? 0xc7a368 : 0x9a6b42, 0.72)
+      );
+      collar.position.set(0, 0.02 + hHex * 0.56, 0);
+      lot.add(collar);
+      // Rooftop glass sunroom pavilion
+      const sunroom = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.22, 0.16, 6), this.windowMat);
+      sunroom.position.set(0, 0.02 + hHex + 0.08, 0);
+      lot.add(sunroom);
+      this.addTree(lot, -0.34, 0.33, 0.75, season, v + 1, 0.02);
+      this.addTree(lot, 0.34, 0.31, 0.68, season, v + 3, 0.02);
       return g;
     }
 
-    // ==================== 2. MIXED-USE BLOCKS (3 Archetypes) ====================
+    // ==================== 2. MIXED-USE BLOCKS (5 Archetypes) ====================
     if (tile.zone === 'mixed_use') {
       this.addContactAO(lot, 0.96, 0.96);
-      const archetype = hash % 3;
+      const archetype = (hash >>> 2) % 5;
       const baseH = 0.22;
       const awningHex = dilap ? 0x76736c : AWNING_COLORS[hash % AWNING_COLORS.length];
       const upperStyles: FacadeStyle[] =
@@ -1987,40 +2070,98 @@ export class CityMeshRenderer {
         return g;
       }
 
-      // Archetype C: Twin-Wing Biophilic Eco-Loft + Glass Skybridge & Rooftop Conservatory!
-      const hA = 0.34 + tier * 0.26;
-      const hB = 0.26 + tier * 0.2;
-      this.addFacadeBox(lot, 0.86, baseH, 0.86, 0, baseH * 0.5, 0, 'retail_podium', wallTint(0), 0xc9c0b2, 0.68);
+      if (archetype === 2) {
+        // Archetype C: Twin-Wing Biophilic Eco-Loft + Glass Skybridge & Rooftop Conservatory!
+        const hA = 0.34 + tier * 0.26;
+        const hB = 0.26 + tier * 0.2;
+        this.addFacadeBox(lot, 0.86, baseH, 0.86, 0, baseH * 0.5, 0, 'retail_podium', wallTint(0), 0xc9c0b2, 0.68);
 
-      const awning = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.04, 0.9), this.getMat(awningHex, 0.6));
-      awning.position.y = baseH + 0.015;
-      lot.add(awning);
+        const awning = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.04, 0.9), this.getMat(awningHex, 0.6));
+        awning.position.y = baseH + 0.015;
+        lot.add(awning);
 
-      // Left tall wing & right lower contrasting wing
-      this.addFacadeBox(lot, 0.38, hA, 0.74, -0.21, baseH + hA * 0.5, 0, wealth === 3 ? 'deco_stone' : 'brick', wallTint(0), 0xd8cfc0, 0.76);
-      this.addParapetRoof(lot, 0.38, 0.74, baseH + hA, -0.21, 0, 0xe5dccb, dilap ? 0x6f7566 : 0x4ea358);
+        // Left tall wing & right lower contrasting wing
+        this.addFacadeBox(lot, 0.38, hA, 0.74, -0.21, baseH + hA * 0.5, 0, wealth === 3 ? 'deco_stone' : 'brick', wallTint(0), 0xd8cfc0, 0.76);
+        this.addParapetRoof(lot, 0.38, 0.74, baseH + hA, -0.21, 0, 0xe5dccb, dilap ? 0x6f7566 : 0x4ea358);
 
-      this.addFacadeBox(lot, 0.34, hB, 0.68, 0.23, baseH + hB * 0.5, 0.02, wealth === 3 ? 'glass' : 'cedar', wallTint(1), 0xc7bba8, 0.74);
-      this.addParapetRoof(lot, 0.34, 0.68, baseH + hB, 0.23, 0.02, 0x7a5738, dilap ? 0x6f7566 : 0x479e54);
+        this.addFacadeBox(lot, 0.34, hB, 0.68, 0.23, baseH + hB * 0.5, 0.02, wealth === 3 ? 'glass' : 'cedar', wallTint(1), 0xc7bba8, 0.74);
+        this.addParapetRoof(lot, 0.34, 0.68, baseH + hB, 0.23, 0.02, 0x7a5738, dilap ? 0x6f7566 : 0x479e54);
 
-      // Glowing glass skybridge linking the two wings on Tier 2+
-      if (tier >= 2) {
-        const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.14, 0.24), this.windowMat);
-        bridge.position.set(0.02, baseH + hB * 0.68, 0);
-        lot.add(bridge);
+        // Glowing glass skybridge linking the two wings on Tier 2+
+        if (tier >= 2) {
+          const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.14, 0.24), this.windowMat);
+          bridge.position.set(0.02, baseH + hB * 0.68, 0);
+          lot.add(bridge);
+        }
+
+        // Rooftop glass greenhouse on the taller wing
+        if (tier >= 2) {
+          this.addRooftopStory(lot, tier, 1, baseH + hA, 0.34, 0.66, season);
+        }
+        return g;
       }
 
-      // Rooftop glass greenhouse on the taller wing
-      if (tier >= 2) {
-        this.addRooftopStory(lot, tier, 1, baseH + hA, 0.34, 0.66, season);
+      if (archetype === 3) {
+        // Archetype D: Arcade Galleria & Stepped European Gable-House!
+        const stonePad = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.03, 0.94), this.plazaStoneMat);
+        stonePad.position.y = 0.015;
+        lot.add(stonePad);
+
+        const hMid = 0.26 + tier * 0.22;
+        // Ground-floor shopfront arcade with warm stone piers
+        this.addFacadeBox(lot, 0.84, baseH, 0.74, 0, 0.03 + baseH * 0.5, -0.05, 'retail_podium', wallTint(0), 0xc8bfb0, 0.68);
+        const pierMat = this.getMat(dilap ? 0x8f8a82 : 0xe5dccb, 0.7);
+        for (const px of [-0.36, -0.12, 0.12, 0.36]) {
+          const pier = new THREE.Mesh(new THREE.BoxGeometry(0.07, baseH, 0.07), pierMat);
+          pier.position.set(px, 0.03 + baseH * 0.5, 0.36);
+          lot.add(pier);
+        }
+        // Upper stepped residential block + pitched canal-house gable roof
+        this.addFacadeBox(lot, 0.8, hMid, 0.72, 0, 0.03 + baseH + hMid * 0.5, -0.02, upperStyle, wallTint(1), 0xd8cfc0, 0.74);
+        this.addGableRoof(lot, 0.8, 0.72, 0.22, 0.03 + baseH + hMid, 0, -0.02, roofColor(0), false);
+        // Sidewalk café awning
+        const canopy = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.035, 0.18), this.getMat(awningHex, 0.58));
+        canopy.position.set(0, 0.03 + baseH + 0.01, 0.35);
+        lot.add(canopy);
+        return g;
       }
+
+      // Archetype E: Corner-Cut Pocket-Plaza Block with Bistro Umbrellas & Rooftop Wintergarden!
+      const plaza = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.03, 0.94), this.plazaStoneMat);
+      plaza.position.y = 0.015;
+      plaza.receiveShadow = true;
+      lot.add(plaza);
+
+      const hMain = 0.3 + tier * 0.23;
+      const hStep = 0.2 + tier * 0.16;
+      // Asymmetric L-block leaving a bright diagonal corner café plaza
+      this.addFacadeBox(lot, 0.84, hMain, 0.44, 0, 0.03 + hMain * 0.5, -0.22, upperStyle, wallTint(0), 0xd8cfc0, 0.72);
+      this.addParapetRoof(lot, 0.84, 0.44, 0.03 + hMain, 0, -0.22, wealth === 3 ? 0xc7a368 : 0xe5dccb, dilap ? 0x6f7566 : 0x4ca657);
+      this.addFacadeBox(lot, 0.42, hStep, 0.42, -0.21, 0.03 + hStep * 0.5, 0.2, 'retail_podium', wallTint(1), 0xc9c0b2, 0.7);
+      this.addParapetRoof(lot, 0.42, 0.42, 0.03 + hStep, -0.21, 0.2, 0xe8dfd0, dilap ? 0x6f7566 : 0x4ea358);
+
+      // Pair of colorful bistro umbrellas on the corner pocket plaza
+      for (const [ux, uz] of [[0.18, 0.18], [0.32, 0.3]]) {
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.14, 5), this.getMat(0x475569, 0.6));
+        pole.position.set(ux, 0.1, uz);
+        lot.add(pole);
+        const umb = new THREE.Mesh(new THREE.ConeGeometry(0.095, 0.055, 6), this.getMat(awningHex, 0.55));
+        umb.position.set(ux, 0.17, uz);
+        lot.add(umb);
+      }
+      if (tier >= 2) {
+        const glassBox = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.16, 0.28), this.windowMat);
+        glassBox.position.set(0.16, 0.03 + hMain + 0.08, -0.22);
+        lot.add(glassBox);
+      }
+      this.addTree(lot, 0.32, 0.14, 0.68, season, v + 5, 0.03);
       return g;
     }
 
-    // ==================== 3. COMMERCIAL & CIVIC HUBS (4 Distinct Skyline Archetypes) ====================
+    // ==================== 3. COMMERCIAL & CIVIC HUBS (6 Distinct Skyline Archetypes) ====================
     if (tile.zone === 'commercial_hub') {
       this.addContactAO(lot, 0.98, 0.98);
-      const archetype = hash % 4;
+      const archetype = (hash >>> 2) % 6;
 
       if (archetype === 0) {
         // Archetype A: Neo-SC2000 Art-Deco Setback Tower (Stone podium + fluted shaft + copper crown + spire!)
@@ -2159,51 +2300,103 @@ export class CityMeshRenderer {
         return g;
       }
 
-      // Archetype D: Twin Offset Glass & Stone Slabs + Glowing Mid-Air Skybridge + Tier-4 Helipad!
-      const podH = 0.2;
-      const hTall = 0.46 + tier * 0.38;
-      const hShort = 0.32 + tier * 0.26;
+      if (archetype === 3) {
+        // Archetype D: Twin Offset Glass & Stone Slabs + Glowing Mid-Air Skybridge + Tier-4 Helipad!
+        const podH = 0.2;
+        const hTall = 0.46 + tier * 0.38;
+        const hShort = 0.32 + tier * 0.26;
 
-      this.addFacadeBox(lot, 0.88, podH, 0.88, 0, podH * 0.5, 0, 'retail_podium', 0xffffff, 0xc9c2b6, 0.66);
+        this.addFacadeBox(lot, 0.88, podH, 0.88, 0, podH * 0.5, 0, 'retail_podium', 0xffffff, 0xc9c2b6, 0.66);
 
-      // Tall sleek teal-glass slab
-      this.addFacadeBox(lot, 0.42, hTall, 0.66, -0.19, podH + hTall * 0.5, -0.06, 'glass', 0xe4f3ff, 0x94a3b8, 0.32);
-      this.addParapetRoof(lot, 0.42, 0.66, podH + hTall, -0.19, -0.06, 0xdbeafe, 0x475569);
+        // Tall sleek teal-glass slab
+        this.addFacadeBox(lot, 0.42, hTall, 0.66, -0.19, podH + hTall * 0.5, -0.06, 'glass', 0xe4f3ff, 0x94a3b8, 0.32);
+        this.addParapetRoof(lot, 0.42, 0.66, podH + hTall, -0.19, -0.06, 0xdbeafe, 0x475569);
 
-      // Shorter warm stone/cedar offset slab
-      this.addFacadeBox(lot, 0.36, hShort, 0.58, 0.23, podH + hShort * 0.5, 0.1, 'deco_stone', 0xfaf2e4, 0xd8cfc0, 0.64);
-      this.addParapetRoof(lot, 0.36, 0.58, podH + hShort, 0.23, 0.1, 0xe5dccb, 0x4ea358);
+        // Shorter warm stone/cedar offset slab
+        this.addFacadeBox(lot, 0.36, hShort, 0.58, 0.23, podH + hShort * 0.5, 0.1, 'deco_stone', 0xfaf2e4, 0xd8cfc0, 0.64);
+        this.addParapetRoof(lot, 0.36, 0.58, podH + hShort, 0.23, 0.1, 0xe5dccb, 0x4ea358);
 
-      // Glowing mid-air glass skybridge connecting the two slabs
-      const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.13, 0.22), this.windowMat);
-      bridge.position.set(0.03, podH + hShort * 0.72, 0.02);
-      lot.add(bridge);
+        // Glowing mid-air glass skybridge connecting the two slabs
+        const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.13, 0.22), this.windowMat);
+        bridge.position.set(0.03, podH + hShort * 0.72, 0.02);
+        lot.add(bridge);
 
-      if (tier >= 4) {
-        // Crisp circular rooftop helipad / drone-port ring on the taller slab + twin masts
-        const pad = new THREE.Mesh(
-          new THREE.RingGeometry(0.11, 0.15, 16),
-          this.getMat(0xfacc15, 0.4)
-        );
-        pad.rotation.x = -Math.PI / 2;
-        pad.position.set(-0.19, podH + hTall + 0.025, -0.06);
-        lot.add(pad);
+        if (tier >= 4) {
+          // Crisp circular rooftop helipad / drone-port ring on the taller slab + twin masts
+          const pad = new THREE.Mesh(
+            new THREE.RingGeometry(0.11, 0.15, 16),
+            this.getMat(0xfacc15, 0.4)
+          );
+          pad.rotation.x = -Math.PI / 2;
+          pad.position.set(-0.19, podH + hTall + 0.025, -0.06);
+          lot.add(pad);
 
-        const mast = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.012, 0.022, 0.32, 6),
-          this.getMat(0xe2e8f0, 0.3, 0.5)
-        );
-        mast.position.set(-0.28, podH + hTall + 0.16, -0.26);
-        lot.add(mast);
-      } else {
-        this.addRooftopStory(lot, tier, v, podH + hShort, 0.34, 0.52, season);
+          const mast = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.012, 0.022, 0.32, 6),
+            this.getMat(0xe2e8f0, 0.3, 0.5)
+          );
+          mast.position.set(-0.28, podH + hTall + 0.16, -0.26);
+          lot.add(mast);
+        } else {
+          this.addRooftopStory(lot, tier, v, podH + hShort, 0.34, 0.52, season);
+        }
+        return g;
       }
+
+      if (archetype === 4) {
+        // Archetype E: Terraced Hanging-Garden Ziggurat Tower (iconic stepped biophilic skyline pyramid!)
+        const stages = Math.min(4, tier + 1);
+        let curY = 0;
+        for (let s = 0; s < stages; s++) {
+          const wStage = 0.88 - s * 0.15;
+          const hStage = 0.24 + (s === 0 ? 0.06 : tier * 0.07);
+          const style: FacadeStyle = s === 0 ? 'retail_podium' : s % 2 === 1 ? 'glass' : 'cedar';
+          this.addFacadeBox(lot, wStage, hStage, wStage, 0, curY + hStage * 0.5, 0, style, wallTint(s), 0xd4cab8, style === 'glass' ? 0.32 : 0.68);
+          curY += hStage;
+          this.addParapetRoof(lot, wStage, wStage, curY, 0, 0, wealth === 3 ? 0xc7a368 : 0x9a6b42, dilap ? 0x6f7566 : 0x3f9650);
+        }
+        // Glowing glass atrium pyramid crown
+        const crown = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.24, 4), this.windowMat);
+        crown.rotation.y = Math.PI / 4;
+        crown.position.y = curY + 0.12;
+        lot.add(crown);
+        return g;
+      }
+
+      // Archetype F: Twin-Drum Cylindrical Neo-Deco / Glass Exchange (paired curved towers!)
+      const podH = 0.22;
+      this.addFacadeBox(lot, 0.9, podH, 0.86, 0, podH * 0.5, 0, 'retail_podium', wallTint(0), 0xd5ccb9, 0.64);
+      const hDrumA = 0.44 + tier * 0.36;
+      const hDrumB = 0.3 + tier * 0.26;
+      const matA = this.getFacadeMat(wealth === 3 ? 'glass' : 'deco_stone', wealth === 3 ? 0xe0f2fe : wallTint(0), wealth === 3 ? 0.28 : 0.58, storiesForHeight(hDrumA));
+      const matB = this.getFacadeMat('glass', 0xdbf4f0, 0.3, storiesForHeight(hDrumB));
+      const capMat = this.getMat(0x94a3b8, 0.55);
+
+      const drumA = new THREE.Mesh(new THREE.CylinderGeometry(0.23, 0.25, hDrumA, 12), [matA, capMat, capMat]);
+      drumA.position.set(-0.18, podH + hDrumA * 0.5, -0.1);
+      drumA.castShadow = true;
+      lot.add(drumA);
+
+      const drumB = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.22, hDrumB, 12), [matB, capMat, capMat]);
+      drumB.position.set(0.2, podH + hDrumB * 0.5, 0.14);
+      drumB.castShadow = true;
+      lot.add(drumB);
+
+      // Sweeping metallic crown fin on taller drum
+      if (tier >= 3) {
+        const fin = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.28, 0.36), this.getMat(0xe2e8f0, 0.28, 0.55));
+        fin.position.set(-0.18, podH + hDrumA + 0.14, -0.1);
+        lot.add(fin);
+      }
+      const greenCap = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.03, 12), this.getMat(dilap ? 0x6f7566 : 0x4ca657, 0.85));
+      greenCap.position.set(0.2, podH + hDrumB + 0.015, 0.14);
+      lot.add(greenCap);
       return g;
     }
 
-    // ==================== 4. ECO-INDUSTRY MAKERSPACES (3 Archetypes) ====================
+    // ==================== 4. ECO-INDUSTRY MAKERSPACES (5 Archetypes) ====================
     this.addContactAO(lot, 0.96, 0.94);
-    const indArch = hash % 3;
+    const indArch = (hash >>> 2) % 5;
     const h = 0.26 + tier * 0.17;
 
     if (indArch === 0) {
@@ -2270,38 +2463,90 @@ export class CityMeshRenderer {
       return g;
     }
 
-    // Archetype C: Geothermal / Circular Clean-Tech Bio-Silo Complex + Sky Gantry
-    const pad = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.03, 0.92), this.getMat(0x94a3b8, 0.8));
+    if (indArch === 2) {
+      // Archetype C: Circular Clean-Tech Bio-Silo Complex + Sky Gantry
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.03, 0.92), this.getMat(0x94a3b8, 0.8));
+      pad.position.y = 0.015;
+      lot.add(pad);
+
+      this.addFacadeBox(lot, 0.42, h, 0.72, -0.22, 0.03 + h * 0.5, 0, 'eco_ind', 0xf3eee6, 0x64748b, 0.72);
+      this.addParapetRoof(lot, 0.42, 0.72, 0.03 + h, -0.22, 0, 0x475569, 0x1e3a6d);
+
+      const siloH = h + 0.18 + (tier >= 3 ? 0.16 : 0);
+      for (const sz of [-0.2, 0.2]) {
+        const silo = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.15, 0.16, siloH, 12),
+          this.getMat(0xdce6ee, 0.35, 0.4)
+        );
+        silo.position.set(0.22, 0.03 + siloH * 0.5, sz);
+        silo.castShadow = true;
+        lot.add(silo);
+        const band = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.162, 0.162, 0.06, 12),
+          this.getMat(0x0d9488, 0.4, 0.25)
+        );
+        band.position.set(0.22, 0.03 + siloH * 0.75, sz);
+        lot.add(band);
+      }
+
+      // Elevated metal pipe gantry linking silos to workshop
+      const gantry = new THREE.Mesh(
+        new THREE.BoxGeometry(0.36, 0.07, 0.14),
+        this.getMat(0x475569, 0.45, 0.4)
+      );
+      gantry.position.set(0, 0.03 + h * 0.78, 0);
+      lot.add(gantry);
+      return g;
+    }
+
+    if (indArch === 3) {
+      // Archetype D: Modular CLT Timber Micro-Factory with Raised Glass Clerestory Monitor Roof
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.025, 0.92), this.getMat(0x94a3b8, 0.82));
+      pad.position.y = 0.0125;
+      lot.add(pad);
+
+      this.addFacadeBox(lot, 0.82, h, 0.62, 0, 0.025 + h * 0.5, -0.08, 'cedar', 0xffffff, 0x64748b, 0.74);
+      // Raised glowing clerestory skylight monitor running down the ridge
+      const monitor = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.11, 0.2), this.windowMat);
+      monitor.position.set(0, 0.025 + h + 0.055, -0.08);
+      lot.add(monitor);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.03, 0.24), this.getMat(0x334155, 0.45, 0.35));
+      cap.position.set(0, 0.025 + h + 0.12, -0.08);
+      lot.add(cap);
+      // Solar-canopy e-cargo loading dock along front
+      const dock = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.03, 0.18), this.getMat(0x1e3a6d, 0.25, 0.5));
+      dock.position.set(0, 0.18, 0.31);
+      dock.rotation.x = 0.18;
+      lot.add(dock);
+      return g;
+    }
+
+    // Archetype E: Geodesic Eco-Fab Clean-Tech Dome & Research Workshop Wing!
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.03, 0.94), this.plazaStoneMat);
     pad.position.y = 0.015;
     lot.add(pad);
 
-    this.addFacadeBox(lot, 0.42, h, 0.72, -0.22, 0.03 + h * 0.5, 0, 'eco_ind', 0xf3eee6, 0x64748b, 0.72);
-    this.addParapetRoof(lot, 0.42, 0.72, 0.03 + h, -0.22, 0, 0x475569, 0x1e3a6d);
+    // Crisp white/teal clean-lab wing
+    this.addFacadeBox(lot, 0.84, h * 0.88, 0.36, 0, 0.03 + h * 0.44, -0.25, 'glass', 0xe6f6f4, 0x64748b, 0.4);
+    this.addParapetRoof(lot, 0.84, 0.36, 0.03 + h * 0.88, 0, -0.25, 0x0d9488, 0x4ca657);
 
-    const siloH = h + 0.18 + (tier >= 3 ? 0.16 : 0);
-    for (const sz of [-0.2, 0.2]) {
-      const silo = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.15, 0.16, siloH, 12),
-        this.getMat(0xdce6ee, 0.35, 0.4)
-      );
-      silo.position.set(0.22, 0.03 + siloH * 0.5, sz);
-      silo.castShadow = true;
-      lot.add(silo);
-      const band = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.162, 0.162, 0.06, 12),
-        this.getMat(0x0d9488, 0.4, 0.25)
-      );
-      band.position.set(0.22, 0.03 + siloH * 0.75, sz);
-      lot.add(band);
-    }
-
-    // Elevated metal pipe gantry linking silos to workshop
-    const gantry = new THREE.Mesh(
-      new THREE.BoxGeometry(0.36, 0.07, 0.14),
-      this.getMat(0x475569, 0.45, 0.4)
+    // Faceted geodesic dome sitting in the foreground courtyard
+    const domeR = 0.24 + tier * 0.035;
+    const dome = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(domeR, 1),
+      this.getMat(0x99f6e4, 0.22, 0.35, true, 0.78)
     );
-    gantry.position.set(0, 0.03 + h * 0.78, 0);
-    lot.add(gantry);
+    dome.scale.set(1, 0.72, 1);
+    dome.position.set(0.06, 0.03 + domeR * 0.42, 0.16);
+    dome.castShadow = true;
+    lot.add(dome);
+    const domeRing = new THREE.Mesh(
+      new THREE.CylinderGeometry(domeR * 0.96, domeR * 1.02, 0.05, 10),
+      this.getMat(0x475569, 0.5, 0.35)
+    );
+    domeRing.position.set(0.06, 0.055, 0.16);
+    lot.add(domeRing);
+    this.addTree(lot, -0.32, 0.26, 0.65, season, v + 3, 0.03);
     return g;
   }
 

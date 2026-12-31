@@ -154,9 +154,17 @@ export class AgentAndWeatherSystem {
   private lastCorridorSig = '';
   private lastBirdSig = '';
 
-  private rainPoints: THREE.Points;
+  private rainLines: THREE.LineSegments;
+  private rainMat: THREE.LineBasicMaterial;
   private rainPositions: Float32Array;
-  private rainCount = 460;
+  private rainCount = 1100;
+  private rainSpan = 64;
+
+  private atmoPoints: THREE.Points;
+  private atmoMat: THREE.PointsMaterial;
+  private atmoPositions: Float32Array;
+  private atmoCount = 240;
+  private atmoElapsed = 0;
 
   private tramGeom = new THREE.BoxGeometry(0.18, 0.14, 0.56);
   private busGeom = new THREE.BoxGeometry(0.16, 0.13, 0.36);
@@ -211,24 +219,53 @@ export class AgentAndWeatherSystem {
       this.clouds.push({ mesh, speedX: cfg.sx, speedZ: cfg.sz, baseOpacity: cfg.op });
     }
 
-    // Rain streak particles for Cloudburst & Storm Surge events
-    this.rainPositions = new Float32Array(this.rainCount * 3);
+    // Slanted 3D rain streaks (2 vertices per streak) covering up to 64x64 maps
+    this.rainPositions = new Float32Array(this.rainCount * 6);
     for (let i = 0; i < this.rainCount; i++) {
-      this.rainPositions[i * 3] = (Math.random() - 0.5) * 48;
-      this.rainPositions[i * 3 + 1] = Math.random() * 14 + 0.5;
-      this.rainPositions[i * 3 + 2] = (Math.random() - 0.5) * 48;
+      const rx = (Math.random() - 0.5) * this.rainSpan;
+      const ry = Math.random() * 15 + 0.5;
+      const rz = (Math.random() - 0.5) * this.rainSpan;
+      const base = i * 6;
+      this.rainPositions[base] = rx;
+      this.rainPositions[base + 1] = ry;
+      this.rainPositions[base + 2] = rz;
+      this.rainPositions[base + 3] = rx + 0.14;
+      this.rainPositions[base + 4] = ry - 0.72;
+      this.rainPositions[base + 5] = rz + 0.04;
     }
     const rainGeom = new THREE.BufferGeometry();
     rainGeom.setAttribute('position', new THREE.BufferAttribute(this.rainPositions, 3));
-    const rainMat = new THREE.PointsMaterial({
+    this.rainMat = new THREE.LineBasicMaterial({
       color: 0xbae6fd,
-      size: 0.14,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.58,
+      depthWrite: false,
     });
-    this.rainPoints = new THREE.Points(rainGeom, rainMat);
-    this.rainPoints.visible = false;
-    this.group.add(this.rainPoints);
+    this.rainLines = new THREE.LineSegments(rainGeom, this.rainMat);
+    this.rainLines.visible = false;
+    this.rainLines.frustumCulled = false;
+    this.group.add(this.rainLines);
+
+    // Subtle seasonal & heatwave atmospheric particles (heat shimmer motes / winter snow flurries)
+    this.atmoPositions = new Float32Array(this.atmoCount * 3);
+    for (let i = 0; i < this.atmoCount; i++) {
+      this.atmoPositions[i * 3] = (Math.random() - 0.5) * this.rainSpan;
+      this.atmoPositions[i * 3 + 1] = Math.random() * 11 + 0.4;
+      this.atmoPositions[i * 3 + 2] = (Math.random() - 0.5) * this.rainSpan;
+    }
+    const atmoGeom = new THREE.BufferGeometry();
+    atmoGeom.setAttribute('position', new THREE.BufferAttribute(this.atmoPositions, 3));
+    this.atmoMat = new THREE.PointsMaterial({
+      color: 0xfef3c7,
+      size: 0.16,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
+    this.atmoPoints = new THREE.Points(atmoGeom, this.atmoMat);
+    this.atmoPoints.visible = false;
+    this.atmoPoints.frustumCulled = false;
+    this.group.add(this.atmoPoints);
   }
 
   private createFerryBoat(): THREE.Group {
@@ -664,22 +701,111 @@ export class AgentAndWeatherSystem {
       }
     }
 
-    // 6. Rain particles during storms
-    const raining = world.activeEvent === 'cloudburst' || world.activeEvent === 'storm_surge';
-    this.rainPoints.visible = raining;
-    if (raining) {
-      const fallSpeed = world.activeEvent === 'cloudburst' ? 16 : 12;
-      const windX = world.activeEvent === 'storm_surge' ? 4.5 : 2.2;
+    // 6. Slanted 3D rain streaks (storms + spring drizzle) scaled to full map size
+    const span = Math.max(48, size * 1.15);
+    if (Math.abs(span - this.rainSpan) > 1) {
+      this.rainSpan = span;
       for (let i = 0; i < this.rainCount; i++) {
-        this.rainPositions[i * 3] += windX * deltaSec;
-        this.rainPositions[i * 3 + 1] -= fallSpeed * deltaSec;
-        if (this.rainPositions[i * 3 + 1] < 0) {
-          this.rainPositions[i * 3] = (Math.random() - 0.5) * size * 1.1;
-          this.rainPositions[i * 3 + 1] = 13 + Math.random() * 3;
-          this.rainPositions[i * 3 + 2] = (Math.random() - 0.5) * size * 1.1;
-        }
+        const rx = (Math.random() - 0.5) * span;
+        const ry = Math.random() * 15 + 0.5;
+        const rz = (Math.random() - 0.5) * span;
+        const base = i * 6;
+        this.rainPositions[base] = rx;
+        this.rainPositions[base + 1] = ry;
+        this.rainPositions[base + 2] = rz;
+        this.rainPositions[base + 3] = rx + 0.14;
+        this.rainPositions[base + 4] = ry - 0.72;
+        this.rainPositions[base + 5] = rz + 0.04;
       }
-      this.rainPoints.geometry.attributes.position.needsUpdate = true;
+      for (let i = 0; i < this.atmoCount; i++) {
+        this.atmoPositions[i * 3] = (Math.random() - 0.5) * span;
+        this.atmoPositions[i * 3 + 1] = Math.random() * 11 + 0.4;
+        this.atmoPositions[i * 3 + 2] = (Math.random() - 0.5) * span;
+      }
+      this.atmoPoints.geometry.attributes.position.needsUpdate = true;
+    }
+
+    const isCloudburst = world.activeEvent === 'cloudburst';
+    const isSurge = world.activeEvent === 'storm_surge';
+    const isDrizzle = !isCloudburst && !isSurge && world.metrics.rainfallMmHr > 0;
+    const raining = isCloudburst || isSurge || isDrizzle;
+    this.rainLines.visible = raining;
+    if (raining) {
+      const activeCount = isDrizzle ? Math.min(this.rainCount, 360) : this.rainCount;
+      this.rainLines.geometry.setDrawRange(0, activeCount * 2);
+
+      const fallSpeed = isCloudburst ? 19 : isSurge ? 15 : 11;
+      const windX = isSurge ? 6.2 : isCloudburst ? 2.6 : 1.1;
+      const windZ = isSurge ? 2.4 : isCloudburst ? 0.9 : 0.35;
+      const streakDur = isSurge ? 0.062 : isCloudburst ? 0.048 : 0.046;
+      const dx = windX * streakDur;
+      const dy = fallSpeed * streakDur;
+      const dz = windZ * streakDur;
+
+      this.rainMat.color.setHex(isSurge ? 0x93c5fd : isCloudburst ? 0xbae6fd : 0xe0f2fe);
+      this.rainMat.opacity = isSurge ? 0.66 : isCloudburst ? 0.62 : 0.38;
+
+      const halfSpan = span * 0.5;
+      for (let i = 0; i < activeCount; i++) {
+        const base = i * 6;
+        let x = this.rainPositions[base] + windX * deltaSec;
+        let y = this.rainPositions[base + 1] - fallSpeed * deltaSec;
+        let z = this.rainPositions[base + 2] + windZ * deltaSec;
+        if (y < 0.1 || x > halfSpan || x < -halfSpan || z > halfSpan || z < -halfSpan) {
+          x = (Math.random() - 0.5) * span;
+          y = 13.5 + Math.random() * 4;
+          z = (Math.random() - 0.5) * span;
+        }
+        this.rainPositions[base] = x;
+        this.rainPositions[base + 1] = y;
+        this.rainPositions[base + 2] = z;
+        this.rainPositions[base + 3] = x + dx;
+        this.rainPositions[base + 4] = y - dy;
+        this.rainPositions[base + 5] = z + dz;
+      }
+      this.rainLines.geometry.attributes.position.needsUpdate = true;
+    }
+
+    // 7. Subtle atmospheric motes: heatwave rising shimmer & clear winter snow flurries
+    this.atmoElapsed += deltaSec;
+    const isHeatwave = !raining && world.activeEvent === 'heatwave';
+    const isWinterFlurry = !raining && !isHeatwave && world.clock.season === 'winter';
+    this.atmoPoints.visible = isHeatwave || isWinterFlurry;
+    if (this.atmoPoints.visible) {
+      this.atmoMat.color.setHex(isHeatwave ? 0xfbbf24 : 0xf8fafc);
+      this.atmoMat.opacity = isHeatwave ? 0.36 : 0.55;
+      this.atmoMat.size = isHeatwave ? 0.17 : 0.18;
+
+      const halfSpan = span * 0.5;
+      for (let i = 0; i < this.atmoCount; i++) {
+        const idx = i * 3;
+        let x = this.atmoPositions[idx];
+        let y = this.atmoPositions[idx + 1];
+        let z = this.atmoPositions[idx + 2];
+        if (isHeatwave) {
+          y += (0.85 + (i % 5) * 0.14) * deltaSec;
+          x += Math.sin(this.atmoElapsed * 1.8 + i) * 0.25 * deltaSec;
+          if (y > 11.5) {
+            y = 0.3 + Math.random() * 1.2;
+            x = (Math.random() - 0.5) * span;
+            z = (Math.random() - 0.5) * span;
+          }
+        } else {
+          // Gentle winter snow flurry
+          y -= (1.1 + (i % 4) * 0.22) * deltaSec;
+          x += (0.45 + Math.sin(this.atmoElapsed * 1.2 + i * 0.7) * 0.35) * deltaSec;
+          z += Math.cos(this.atmoElapsed * 0.9 + i * 0.5) * 0.2 * deltaSec;
+          if (y < 0.15 || x > halfSpan || x < -halfSpan || z > halfSpan || z < -halfSpan) {
+            y = 10.5 + Math.random() * 3.5;
+            x = (Math.random() - 0.5) * span;
+            z = (Math.random() - 0.5) * span;
+          }
+        }
+        this.atmoPositions[idx] = x;
+        this.atmoPositions[idx + 1] = y;
+        this.atmoPositions[idx + 2] = z;
+      }
+      this.atmoPoints.geometry.attributes.position.needsUpdate = true;
     }
   }
 
@@ -743,7 +869,9 @@ export class AgentAndWeatherSystem {
       fp.tex.dispose();
       (fp.sprite.material as THREE.Material).dispose();
     }
-    this.rainPoints.geometry.dispose();
-    (this.rainPoints.material as THREE.Material).dispose();
+    this.rainLines.geometry.dispose();
+    this.rainMat.dispose();
+    this.atmoPoints.geometry.dispose();
+    this.atmoMat.dispose();
   }
 }

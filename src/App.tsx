@@ -9,6 +9,8 @@ import { CivicDrawer } from './ui/CivicDrawer';
 import { StarterGuide } from './ui/StarterGuide';
 import { MayorDeskOverlay } from './ui/MayorDeskOverlay';
 import { Minimap } from './ui/Minimap';
+import { DiscoveryTip } from './ui/DiscoveryTip';
+import { soundEngine } from './audio/soundEngine';
 
 export default function App() {
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -120,6 +122,36 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [speed, tickSim]);
 
+  // Unlock procedural Web Audio ambience on first user gesture (no autoplay warnings)
+  useEffect(() => {
+    const onUnlock = () => {
+      soundEngine.unlock();
+      window.removeEventListener('pointerdown', onUnlock);
+      window.removeEventListener('keydown', onUnlock);
+    };
+    window.addEventListener('pointerdown', onUnlock, { passive: true });
+    window.addEventListener('keydown', onUnlock, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', onUnlock);
+      window.removeEventListener('keydown', onUnlock);
+    };
+  }, []);
+
+  // Sync subtle city breeze, rain patter, storm wind & distant thunder with sim state
+  useEffect(() => {
+    const syncAmbience = () => {
+      soundEngine.updateAmbience({
+        activeEvent: world.activeEvent,
+        rainfallMmHr: world.metrics.rainfallMmHr,
+        population: world.metrics.population,
+        paused: speed === 0,
+      });
+    };
+    syncAmbience();
+    document.addEventListener('visibilitychange', syncAmbience);
+    return () => document.removeEventListener('visibilitychange', syncAmbience);
+  }, [world.activeEvent, world.metrics.rainfallMmHr, world.metrics.population, speed]);
+
   // Auto-dismiss toast notifications
   useEffect(() => {
     if (!toast) return;
@@ -228,6 +260,7 @@ export default function App() {
           onCycleFollow={(dir) => sceneRef.current?.cycleFollowedVehicle(dir)}
         />
         <StarterGuide />
+        <DiscoveryTip />
         <TileInspector />
         <CivicDrawer />
         <LensBar

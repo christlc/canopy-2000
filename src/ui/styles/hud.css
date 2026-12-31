@@ -1218,6 +1218,101 @@
   gap: 2px;
 }
 
+/* ==================== CONTEXTUAL DISCOVERY TIP ==================== */
+.discovery-tip {
+  position: absolute;
+  bottom: 74px;
+  left: 12px;
+  width: 266px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  z-index: 20;
+  animation: discovery-tip-in 180ms ease-out;
+}
+
+@keyframes discovery-tip-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.discovery-tip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.discovery-tip-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.discovery-tip-title {
+  font-family: var(--font-display);
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  line-height: 1.2;
+}
+
+.discovery-tip-body {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.38;
+  color: var(--ink-secondary);
+}
+
+.discovery-tip-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.discovery-tip-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 700;
+  transition: opacity 120ms ease;
+}
+
+.discovery-tip-cta:hover {
+  opacity: 0.9;
+}
+
+.discovery-tip-skip {
+  padding: 4px 7px;
+  border-radius: var(--radius-sm);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-hairline);
+}
+
+.discovery-tip-skip:hover {
+  background: var(--surface-hover);
+  color: var(--ink-primary);
+}
+
 /* ==================== PASS B: MAYOR'S DESK, SCENARIOS & FOLLOW-CAM ==================== */
 .mayor-desk-stack {
   position: absolute;
@@ -1945,6 +2040,11 @@
   .controls-hint,
   .minimap-panel {
     display: none;
+  }
+  .discovery-tip {
+    bottom: 184px;
+    left: 10px;
+    width: 248px;
   }
   .civic-drawer {
     right: 12px;

@@ -28,6 +28,7 @@ import { DILEMMA_CATALOG, resolveDilemma, stepDilemmas } from '../systems/dilemm
 import { stepGrowth } from '../systems/growth';
 import { issueGreenBond, repayGreenBond, stepEconomy } from '../systems/economy';
 import { DIFFICULTY_PROFILES, TOOL_CATALOG } from '../types';
+import { selectDiscoveryTip, type DiscoveryTipId } from '../../ui/discoveryTips';
 
 function makeFlatWorld(size: number = 22, seed: number = 1100, powered: boolean = true) {
   const w = createEmptyWorld('coastal_bay', seed, size);
@@ -1381,7 +1382,70 @@ describe('Economy & Fiscal Corner Cases', () => {
     expect(cb.tiles.some((t, i) => t.infra === 'wind_turbine' && cb.elevation[i] > 0)).toBe(true);
     expect(cb.tiles.some((t, i) => t.infra === 'battery_bank' && cb.elevation[i] > 0)).toBe(true);
   });
+
+  it('surfaces contextual one-time discovery tips for Sunken Canals, Offshore Wind, Cargo Tramways, and Interchanges/Bike Hubs', () => {
+    const w = makeFlatWorld(20, 1240, true);
+    w.milestoneTier = 1;
+    w.sandboxMode = false;
+    const seen = new Set<DiscoveryTipId>();
+
+    // 0. Suppressed during Pre-Founding Terraform mode
+    w.terraformMode = true;
+    w.activeEvent = 'cloudburst';
+    expect(selectDiscoveryTip(w, { activeCategory: 'tools', activeTool: 'lower_terrain', seenIds: seen })).toBeNull();
+    w.terraformMode = false;
+
+    // 1. Sunken Cloudburst Canal tip triggers during active storm or Lower Terrace selection
+    expect(selectDiscoveryTip(w, { activeCategory: 'tools', activeTool: 'inspect', seenIds: seen })?.id).toBe(
+      'sunken_canal'
+    );
+    w.activeEvent = 'clear';
+    // A bikeway along a single natural hillside step (only 1 higher neighbor) should NOT suppress the tip
+    w.elevation[idxOf(10, 9, 20)] = 3;
+    applyToolToTile(w, 10, 10, 'bike_greenway', { free: true });
+    expect(selectDiscoveryTip(w, { activeCategory: 'tools', activeTool: 'lower_terrain', seenIds: seen })?.id).toBe(
+      'sunken_canal'
+    );
+    w.elevation[idxOf(10, 9, 20)] = 2;
+    // Once a real carved sunken canal trench (2+ higher walls) is built, tip auto-suppresses without even dismissing
+    w.elevation[idxOf(10, 10, 20)] = 1;
+    expect(isSunkenCanalTile(w, idxOf(10, 10, 20))).toBe(true);
+    expect(selectDiscoveryTip(w, { activeCategory: 'tools', activeTool: 'lower_terrain', seenIds: seen })).toBeNull();
+
+    // 2. Offshore Wind tip requires owned water and triggers on Energy tab / Wind tool; suppresses once built offshore
+    expect(selectDiscoveryTip(w, { activeCategory: 'energy', activeTool: 'wind_turbine', seenIds: seen })).toBeNull();
+    w.elevation[idxOf(15, 15, 20)] = 0;
+    expect(selectDiscoveryTip(w, { activeCategory: 'energy', activeTool: 'wind_turbine', seenIds: seen })?.id).toBe(
+      'offshore_wind'
+    );
+    applyToolToTile(w, 15, 15, 'wind_turbine', { free: true });
+    expect(selectDiscoveryTip(w, { activeCategory: 'energy', activeTool: 'wind_turbine', seenIds: seen })).toBeNull();
+
+    // 3. Cargo Tramway tip waits until Tier 2 unlocks Tramways and Eco-Industry exists, then suppresses once built or seen
+    applyToolToTile(w, 5, 10, 'complete_street', { free: true });
+    applyToolToTile(w, 5, 9, 'eco_industry', { free: true });
+    expect(selectDiscoveryTip(w, { activeCategory: 'zones', activeTool: 'eco_industry', seenIds: seen })).toBeNull();
+    w.milestoneTier = 2;
+    expect(selectDiscoveryTip(w, { activeCategory: 'zones', activeTool: 'eco_industry', seenIds: seen })?.id).toBe(
+      'cargo_tramway'
+    );
+    seen.add('cargo_tramway');
+    expect(selectDiscoveryTip(w, { activeCategory: 'zones', activeTool: 'eco_industry', seenIds: seen })).toBeNull();
+
+    // 4. Transit Interchange & Bike Hub tip triggers with 2+ transit stops & pop >= 100, and suppresses once Bike Hub placed
+    w.metrics.population = 140;
+    applyToolToTile(w, 6, 10, 'complete_street', { free: true });
+    applyToolToTile(w, 7, 10, 'complete_street', { free: true });
+    applyToolToTile(w, 5, 10, 'bus_stop', { free: true });
+    applyToolToTile(w, 7, 10, 'bus_stop', { free: true });
+    expect(selectDiscoveryTip(w, { activeCategory: 'mobility', activeTool: 'bus_stop', seenIds: seen })?.id).toBe(
+      'station_interchange'
+    );
+    applyToolToTile(w, 6, 11, 'bike_hub', { free: true });
+    expect(selectDiscoveryTip(w, { activeCategory: 'mobility', activeTool: 'bus_stop', seenIds: seen })).toBeNull();
+  });
 });
+
 
 
 
