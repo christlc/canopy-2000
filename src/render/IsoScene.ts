@@ -203,7 +203,7 @@ export class IsoSceneController {
     this.city.sync(world);
     this.agents.syncCorridors(world);
     this.overlay.updateCursor(world, this.hoveredTile, this.selectedTile, this.activeTool);
-    this.overlay.syncLens(world, this.activeLens, this.xraySpotlight);
+    this.overlay.syncLens(world, this.activeLens, this.xraySpotlight, this.activeTool);
     this.overlay.syncCivicCoverage(world, this.activeTool, this.activeLens);
     this.overlay.syncRegionalMarkers(world);
     this.overlay.syncParcelBorders(world, opts.pendingParcelBuy);
@@ -563,7 +563,7 @@ export class IsoSceneController {
       this.callbacks.onTileHover(tile);
       this.overlay.updateCursor(this.world, this.hoveredTile, this.selectedTile, this.activeTool);
       if (this.activeLens === 'reach' || (this.activeLens !== 'none' && this.xraySpotlight)) {
-        this.overlay.syncLens(this.world, this.activeLens, this.xraySpotlight);
+        this.overlay.syncLens(this.world, this.activeLens, this.xraySpotlight, this.activeTool);
       }
     }
 

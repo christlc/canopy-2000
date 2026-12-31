@@ -3497,6 +3497,7 @@ export function queryTileRoutes(world: WorldState, originIdx: number): RouteQuer
     }
 
     let mixedShoppers = 0;
+    let mixedFreight = 0;
     if (originTile.zone === 'mixed_use' && (world.reachableShoppers[originIdx] ?? 0) >= 8) {
       const shopCount = Math.round(world.reachableShoppers[originIdx]);
       const shopCands: Array<{ idx: number; score: number; mins: number }> = [];
@@ -3527,12 +3528,45 @@ export function queryTileRoutes(world: WorldState, originIdx: number): RouteQuer
       }
     }
 
-    summary =
-      mixedShoppers > 0
-        ? `${commuterTotal} commuters · ${mixedShoppers} shoppers`
-        : commuterTotal > 0
-          ? `${commuterTotal} commuters → jobs`
-          : undefined;
+    // Incoming Freight / E-Cargo goods deliveries for Mixed-Use ground-floor shops & cafes
+    const mixedGoodsAcc = world.goodsAccess[originIdx] ?? 0;
+    if (originTile.zone === 'mixed_use' && mixedGoodsAcc >= 15) {
+      const fGraph = computeFreightGraph(world, [originIdx], world.streetTraffic, 30);
+      const fCands: Array<{ idx: number; score: number; mins: number }> = [];
+      for (let i = 0; i < tiles.length; i++) {
+        if (i === originIdx || fGraph.dist[i] >= 28 || !Number.isFinite(fGraph.dist[i])) continue;
+        const t = tiles[i];
+        if (t.zone === 'eco_industry' && t.tier > 0 && !t.flooded) {
+          fCands.push({ idx: i, score: t.tier * 45 * invHuff(fGraph.dist[i]), mins: fGraph.dist[i] });
+        } else if (isBorderFreight(i)) {
+          fCands.push({ idx: i, score: 85 * invHuff(fGraph.dist[i]), mins: fGraph.dist[i] });
+        }
+      }
+      fCands.sort((a, b) => b.score - a.score);
+      if (fCands.length > 0) {
+        const fc = fCands[0];
+        const fPath = reconstructPath(fGraph.parent, originIdx, fc.idx);
+        if (fPath.length >= 2) {
+          fPath.reverse(); // supplier/border -> mixed-use block
+          mixedFreight = Math.max(3, Math.round(originTile.tier * 3.5 * (mixedGoodsAcc / 75)));
+          routes.push({
+            fromIdx: fc.idx,
+            toIdx: originIdx,
+            mode: 'freight',
+            purpose: 'freight',
+            riders: mixedFreight,
+            minutes: Math.round(fc.mins * 10) / 10,
+            path: fPath,
+          });
+        }
+      }
+    }
+
+    const parts: string[] = [];
+    if (commuterTotal > 0) parts.push(`${commuterTotal} commuters`);
+    if (mixedShoppers > 0) parts.push(`${mixedShoppers} shoppers`);
+    if (mixedFreight > 0) parts.push(`${mixedFreight} freight`);
+    summary = parts.length > 0 ? parts.join(' · ') : undefined;
   } else if (isJobOnly) {
     // Fallback for non-zoned job landmarks
     const candidates: Array<{ idx: number; score: number; mins: number }> = [];

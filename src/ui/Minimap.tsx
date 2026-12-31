@@ -59,6 +59,11 @@ export function Minimap({ cameraView, onPanToTile }: MinimapProps) {
               fill = '#6366f1';
             }
           }
+        } else if (activeLens === 'zones' && t.zone !== 'none') {
+          if (t.zone === 'green_res') fill = t.tier > 0 ? '#16a34a' : '#4ade80';
+          else if (t.zone === 'mixed_use') fill = t.tier > 0 ? '#ea580c' : '#fb923c';
+          else if (t.zone === 'commercial_hub') fill = t.tier > 0 ? '#2563eb' : '#60a5fa';
+          else fill = t.tier > 0 ? '#ca8a04' : '#facc15';
         } else if (t.infra === 'mayors_hall' || t.infra === 'botanical_conservatory' || t.infra === 'grand_mobility_hub' || t.infra === 'offshore_tidal_array' || t.infra === 'eco_arcology') {
           fill = '#f59e0b';
         } else if (t.infra === 'sponge_park' || t.infra === 'wetland') {
@@ -78,13 +83,13 @@ export function Minimap({ cameraView, onPanToTile }: MinimapProps) {
         } else if (t.network === 'complete_street') {
           fill = '#475569';
         } else if (t.zone === 'green_res') {
-          fill = t.tier > 0 ? '#22c55e' : '#86efac';
+          fill = t.tier > 0 ? '#16a34a' : '#4ade80';
         } else if (t.zone === 'mixed_use') {
-          fill = t.tier > 0 ? '#f59e0b' : '#fde68a';
+          fill = t.tier > 0 ? '#ea580c' : '#fb923c';
         } else if (t.zone === 'commercial_hub') {
-          fill = t.tier > 0 ? '#3b82f6' : '#93c5fd';
+          fill = t.tier > 0 ? '#2563eb' : '#60a5fa';
         } else if (t.zone === 'eco_industry') {
-          fill = t.tier > 0 ? '#8b5cf6' : '#c4b5fd';
+          fill = t.tier > 0 ? '#ca8a04' : '#facc15';
         } else {
           // Terraced natural land
           fill = elev === 1 ? '#68935c' : elev === 2 ? '#54824f' : elev === 3 ? '#467346' : '#3d6641';
@@ -147,7 +152,8 @@ export function Minimap({ cameraView, onPanToTile }: MinimapProps) {
       <div className="minimap-head">
         <span style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--ink-muted)' }}>
           <MapIcon size={11} color="#0d9488" />
-          Map ({world.size}×{world.size}){activeLens === 'wealth' ? ' · Wealth' : ''}
+          Map ({world.size}×{world.size})
+          {activeLens === 'wealth' ? ' · Wealth' : activeLens === 'zones' ? ' · Zoning' : ''}
         </span>
         <button
           id="btn-minimap-toggle"

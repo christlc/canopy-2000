@@ -7,6 +7,7 @@ import {
   HeartPulse,
   Home,
   Layers,
+  LayoutGrid,
   RotateCcw,
   RotateCw,
   ScanEye,
@@ -29,6 +30,7 @@ interface LensBarProps {
 
 const LENSES: Array<{ id: LensType; label: string; icon: React.ReactNode }> = [
   { id: 'none', label: 'Diorama', icon: <Eye size={13} /> },
+  { id: 'zones', label: 'Zoning', icon: <LayoutGrid size={13} /> },
   { id: 'thermal', label: 'Thermal', icon: <Flame size={13} /> },
   { id: 'stormwater', label: 'Stormwater', icon: <Droplets size={13} /> },
   { id: 'reach', label: '15-Min Reach', icon: <Compass size={13} /> },
@@ -50,6 +52,17 @@ export function LensBar({ onRotate, onZoom, onResetCamera, onFollowVehicle }: Le
 
   const m = world.metrics;
   const diag = activeLens !== 'none' ? computeCityDiagnostics(world) : null;
+  const zoneCounts = { res: 0, mix: 0, com: 0, ind: 0, empty: 0 };
+  if (activeLens === 'zones') {
+    for (let i = 0; i < world.tiles.length; i++) {
+      const t = world.tiles[i];
+      if (t.zone === 'green_res') zoneCounts.res++;
+      else if (t.zone === 'mixed_use') zoneCounts.mix++;
+      else if (t.zone === 'commercial_hub') zoneCounts.com++;
+      else if (t.zone === 'eco_industry') zoneCounts.ind++;
+      if (t.zone !== 'none' && t.tier === 0) zoneCounts.empty++;
+    }
+  }
   const wp = m.wealthPop ?? { low: 0, mid: 0, high: 0 };
   const wpTotal = Math.max(1, wp.low + wp.mid + wp.high);
   const lowPct = Math.round((wp.low / wpTotal) * 100);
@@ -99,6 +112,28 @@ export function LensBar({ onRotate, onZoom, onResetCamera, onFollowVehicle }: Le
 
       {activeLens !== 'none' && diag && (
         <div className="lens-legend hud-panel" id="lens-legend-box">
+          {activeLens === 'zones' && (
+            <>
+              <strong>Zoning Map</strong>
+              <div
+                className="legend-gradient"
+                style={{
+                  background:
+                    'linear-gradient(90deg, #16a34a 0% 25%, #ea580c 25% 50%, #2563eb 50% 75%, #ca8a04 75% 100%)',
+                }}
+              />
+              <div className="legend-labels">
+                <span>R Res</span>
+                <span>M Mix</span>
+                <span>C Com</span>
+                <span>I Ind</span>
+              </div>
+              <div className="legend-live-stats mono" id="lens-live-stats">
+                R {zoneCounts.res} · M {zoneCounts.mix} · C {zoneCounts.com} · I {zoneCounts.ind}
+                {zoneCounts.empty > 0 ? ` (${zoneCounts.empty} empty)` : ''}
+              </div>
+            </>
+          )}
           {activeLens === 'thermal' && (
             <>
               <strong>Microclimate (°C)</strong>

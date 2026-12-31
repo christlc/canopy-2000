@@ -714,17 +714,19 @@ export function stepGrowth(world: WorldState): void {
       const tr = transitScore[i];
 
       // Spatial Supply & Demand gates:
-      // - Commercial only upgrades where shoppers AND goods deliveries (via Street, Cargo Tram, or Plaza-off-freight) reach it!
+      // - Commercial & Mixed-Use only upgrade (Tier 2–4) where shoppers AND goods deliveries (via Street, Cargo Tram, or e-cargo Bikeway/Plaza) reach them!
       // - Residential only upgrades where residents have reachable jobs & services (jobAccess + serviceAccess)
       // - Eco-Industry only upgrades when freight corridors are clear AND workers can reach shifts!
       const supplyTier2Ok =
         t.zone === 'commercial_hub'
           ? cust >= 36 && goodsAcc >= 20
-          : t.zone === 'green_res'
-            ? jobsAcc >= 30 && servAcc >= 24
-            : t.zone === 'eco_industry'
-              ? freightAcc >= 30 && workerAcc >= 24
-              : true;
+          : t.zone === 'mixed_use'
+            ? goodsAcc >= 20
+            : t.zone === 'green_res'
+              ? jobsAcc >= 30 && servAcc >= 24
+              : t.zone === 'eco_industry'
+                ? freightAcc >= 30 && workerAcc >= 24
+                : true;
       const supplyTier3Ok =
         t.zone === 'commercial_hub'
           ? cust >= 54 && goodsAcc >= 20
@@ -782,8 +784,8 @@ export function stepGrowth(world: WorldState): void {
           if (t.zone === 'commercial_hub' && cust < 36) {
             blockers.push(`Low shopper access (${Math.floor(cust)}/36) — connect Commercial to housing via Transit, Plaza, or clear streets`);
           }
-          if (t.zone === 'commercial_hub' && goodsAcc < 20) {
-            blockers.push(`Needs goods delivery (${Math.floor(goodsAcc)}/20) — connect via Street, Cargo Tramway, or Plaza to Eco-Industry or map border`);
+          if ((t.zone === 'commercial_hub' || t.zone === 'mixed_use') && goodsAcc < 20) {
+            blockers.push(`Needs goods delivery (${Math.floor(goodsAcc)}/20) — connect via Street, Cargo Tramway, or e-cargo Bikeway/Plaza to Eco-Industry or map border`);
           }
           if (t.zone === 'green_res' && jobsAcc < 30) {
             blockers.push(`Residents need faster Job access (${Math.floor(jobsAcc)}/30) — link to workplaces via Bikeway/Transit`);

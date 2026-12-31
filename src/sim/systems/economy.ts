@@ -102,7 +102,7 @@ export function stepEconomy(world: WorldState, applyTreasuryDelta: boolean): voi
           ? (0.72 + (cust / 100) * 0.42) * goodsMult * freeTransitRetailBonus
           : t.zone === 'mixed_use'
             ? (0.78 + ((cust * 0.6 + jobsAcc * 0.4) / 100) * 0.34) *
-              (0.99 + (goodsAcc / 100) * 0.06) *
+              (0.96 + (goodsAcc / 100) * 0.1) *
               (ordinances.free_transit ? 1.04 : 1.0)
             : t.zone === 'green_res'
               ? 0.8 + ((jobsAcc * 0.55 + servAcc * 0.45) / 100) * 0.28

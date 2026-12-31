@@ -10,8 +10,55 @@ import {
   type LensType,
   type ToolId,
   type WorldState,
+  type ZoneType,
 } from '../sim/types';
 import { TILE_SIZE, tileTopY, tileWorldCenter } from './TerrainMesh';
+
+const ZONE_LENS_HEX: Record<Exclude<ZoneType, 'none'>, number> = {
+  green_res: 0x16a34a,
+  mixed_use: 0xea580c,
+  commercial_hub: 0x2563eb,
+  eco_industry: 0xca8a04,
+};
+
+const ZONE_EMPTY_HEX: Record<Exclude<ZoneType, 'none'>, number> = {
+  green_res: 0x4ade80,
+  mixed_use: 0xfb923c,
+  commercial_hub: 0x60a5fa,
+  eco_industry: 0xfacc15,
+};
+
+function isZoneToolId(tool: ToolId): tool is Exclude<ZoneType, 'none'> {
+  return (
+    tool === 'green_res' ||
+    tool === 'mixed_use' ||
+    tool === 'commercial_hub' ||
+    tool === 'eco_industry'
+  );
+}
+
+function createZoneFrameGeometry(): THREE.ShapeGeometry {
+  const outer = (TILE_SIZE * 0.96) / 2;
+  const inner = (TILE_SIZE * 0.76) / 2;
+  const shape = new THREE.Shape();
+  shape.moveTo(-outer, -outer);
+  shape.lineTo(outer, -outer);
+  shape.lineTo(outer, outer);
+  shape.lineTo(-outer, outer);
+  shape.closePath();
+
+  const hole = new THREE.Path();
+  hole.moveTo(-inner, -inner);
+  hole.lineTo(inner, -inner);
+  hole.lineTo(inner, inner);
+  hole.lineTo(-inner, inner);
+  hole.closePath();
+  shape.holes.push(hole);
+
+  const geom = new THREE.ShapeGeometry(shape);
+  geom.rotateX(-Math.PI / 2);
+  return geom;
+}
 
 function makeNeighborLabelTexture(text: string): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -116,6 +163,7 @@ export class OverlayRenderer {
   public readonly group = new THREE.Group();
   private lensMesh: THREE.InstancedMesh | null = null;
   private wealthRoofMesh: THREE.InstancedMesh | null = null;
+  private zoneFrameMesh: THREE.InstancedMesh | null = null;
   private arrowGroup = new THREE.Group();
   private metroLineGroup = new THREE.Group();
   private routeGroup = new THREE.Group();
@@ -200,13 +248,19 @@ export class OverlayRenderer {
       this.hoverFrame.position.set(wx, y, wz);
       this.hoverFrame.visible = true;
 
-      // Red / Green placement validation ghost tint
+      // Red / Green (or Zone-accent) placement validation ghost tint
       const hoverMat = this.hoverFrame.material as THREE.LineBasicMaterial;
       if (activeTool === 'inspect') {
         hoverMat.color.setHex(0xffffff);
       } else {
         const check = validateToolPlacement(world, hover.x, hover.y, activeTool);
-        hoverMat.color.setHex(check.valid ? 0x10b981 : 0xef4444);
+        if (!check.valid) {
+          hoverMat.color.setHex(0xef4444);
+        } else if (isZoneToolId(activeTool)) {
+          hoverMat.color.setHex(ZONE_LENS_HEX[activeTool]);
+        } else {
+          hoverMat.color.setHex(0x10b981);
+        }
       }
 
       const spec = TOOL_CATALOG[activeTool];
@@ -245,7 +299,12 @@ export class OverlayRenderer {
     }
   }
 
-  public syncLens(world: WorldState, lens: LensType, xraySpotlight: boolean): void {
+  public syncLens(
+    world: WorldState,
+    lens: LensType,
+    xraySpotlight: boolean,
+    activeTool: Exclude<ToolId, 'none'> = 'inspect'
+  ): void {
     const { size, elevation, tileTemp, permeability, waterDepth, reach15Min, landValue, flowDownIdx } =
       world;
     const count = size * size;
@@ -256,8 +315,13 @@ export class OverlayRenderer {
     if (lens === 'none') {
       if (this.lensMesh) this.lensMesh.visible = false;
       if (this.wealthRoofMesh) this.wealthRoofMesh.visible = false;
+      if (this.zoneFrameMesh) this.zoneFrameMesh.visible = false;
       return;
     }
+
+    const zoningActive = isZoneToolId(activeTool);
+    const showRoofCaps = lens === 'wealth' || lens === 'zones' || zoningActive;
+    const showZoneFrames = lens !== 'zones';
 
     if (!this.lensMesh || this.lensMesh.count !== count) {
       if (this.lensMesh) {
@@ -276,7 +340,7 @@ export class OverlayRenderer {
       this.group.add(this.lensMesh);
     }
 
-    if (lens === 'wealth') {
+    if (showRoofCaps) {
       if (!this.wealthRoofMesh || this.wealthRoofMesh.count !== count) {
         if (this.wealthRoofMesh) {
           this.wealthRoofMesh.geometry.dispose();
@@ -297,6 +361,28 @@ export class OverlayRenderer {
       this.wealthRoofMesh.visible = false;
     }
 
+    if (showZoneFrames) {
+      if (!this.zoneFrameMesh || this.zoneFrameMesh.count !== count) {
+        if (this.zoneFrameMesh) {
+          this.zoneFrameMesh.geometry.dispose();
+          (this.zoneFrameMesh.material as THREE.Material).dispose();
+          this.group.remove(this.zoneFrameMesh);
+        }
+        const frameGeom = createZoneFrameGeometry();
+        const frameMat = new THREE.MeshBasicMaterial({
+          transparent: true,
+          opacity: 0.92,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        this.zoneFrameMesh = new THREE.InstancedMesh(frameGeom, frameMat, count);
+        this.group.add(this.zoneFrameMesh);
+      }
+      this.zoneFrameMesh.visible = true;
+    } else if (this.zoneFrameMesh) {
+      this.zoneFrameMesh.visible = false;
+    }
+
     this.lensMesh.visible = true;
 
     // Interactive isochrone origin: hovered tile, else selected tile, else map center
@@ -308,7 +394,9 @@ export class OverlayRenderer {
 
     const dummy = new THREE.Object3D();
     const roofDummy = new THREE.Object3D();
+    const frameDummy = new THREE.Object3D();
     const col = new THREE.Color();
+    const zoneCol = new THREE.Color();
     const cCool = new THREE.Color(0x0ea5e9);
     const cGreen = new THREE.Color(0x10b981);
     const cYellow = new THREE.Color(0xfbbf24);
@@ -321,6 +409,25 @@ export class OverlayRenderer {
       for (let x = 0; x < size; x++) {
         const idx = idxOf(x, y, size);
         const elev = elevation[idx];
+        const t = world.tiles[idx];
+        const { wx, wz } = tileWorldCenter(x, y, size);
+
+        // Always render crisp zone-type border frames over other data lenses on empty zoned lots
+        // (and on all zoned lots while a zone brush is active) so zoning stays unmistakable!
+        if (showZoneFrames && this.zoneFrameMesh) {
+          if (elev > 0 && t.zone !== 'none' && (zoningActive || t.tier === 0)) {
+            zoneCol.setHex(t.tier === 0 ? ZONE_EMPTY_HEX[t.zone] : ZONE_LENS_HEX[t.zone]);
+            frameDummy.position.set(wx, tileTopY(elev) + 0.075, wz);
+            frameDummy.scale.set(1, 1, 1);
+            frameDummy.updateMatrix();
+            this.zoneFrameMesh.setMatrixAt(idx, frameDummy.matrix);
+            this.zoneFrameMesh.setColorAt(idx, zoneCol);
+          } else {
+            frameDummy.scale.set(0, 0, 0);
+            frameDummy.updateMatrix();
+            this.zoneFrameMesh.setMatrixAt(idx, frameDummy.matrix);
+          }
+        }
 
         let visible = elev > 0;
         if (visible && xraySpotlight && spotCenter) {
@@ -328,25 +435,26 @@ export class OverlayRenderer {
           if (d > 6.5) visible = false;
         }
 
+        let lensPainted = visible;
         if (!visible) {
           dummy.scale.set(0, 0, 0);
           dummy.updateMatrix();
           this.lensMesh.setMatrixAt(idx, dummy.matrix);
-          if (lens === 'wealth' && this.wealthRoofMesh) {
-            this.wealthRoofMesh.setMatrixAt(idx, dummy.matrix);
-          }
-          continue;
-        }
-
-        if (lens === 'thermal') {
-          // 18°C cool blue -> 25°C green -> 31°C amber -> 38°C+ crimson
-          const t = tileTemp[idx];
-          if (t <= 25) {
-            lerpColor(cCool, cGreen, (t - 18) / 7, col);
-          } else if (t <= 31) {
-            lerpColor(cGreen, cYellow, (t - 25) / 6, col);
+        } else if (lens === 'zones') {
+          if (t.zone === 'none') {
+            lensPainted = false;
           } else {
-            lerpColor(cYellow, cHot, (t - 31) / 7, col);
+            col.setHex(t.tier === 0 ? ZONE_EMPTY_HEX[t.zone] : ZONE_LENS_HEX[t.zone]);
+          }
+        } else if (lens === 'thermal') {
+          // 18°C cool blue -> 25°C green -> 31°C amber -> 38°C+ crimson
+          const temp = tileTemp[idx];
+          if (temp <= 25) {
+            lerpColor(cCool, cGreen, (temp - 18) / 7, col);
+          } else if (temp <= 31) {
+            lerpColor(cGreen, cYellow, (temp - 25) / 6, col);
+          } else {
+            lerpColor(cYellow, cHot, (temp - 31) / 7, col);
           }
         } else if (lens === 'stormwater') {
           if (waterDepth[idx] > 0.35) {
@@ -364,26 +472,15 @@ export class OverlayRenderer {
           if (mins <= 5) col.setHex(0x10b981);
           else if (mins <= 10) col.setHex(0x14b8a6);
           else if (mins <= 15) col.setHex(0x38bdf8);
-          else {
-            dummy.scale.set(0, 0, 0);
-            dummy.updateMatrix();
-            this.lensMesh.setMatrixAt(idx, dummy.matrix);
-            continue;
-          }
+          else lensPainted = false;
         } else if (lens === 'mobility') {
-          const t = world.tiles[idx];
           const cap = world.stopCapacity[idx];
           const riders = world.stopRidership[idx];
           const traffic = world.streetTraffic[idx];
           const isBuilt = t.zone !== 'none' || t.network !== 'none' || t.infra !== 'none';
           if (!isBuilt && traffic < 35 && cap === 0) {
-            // Keep undeveloped countryside clean so jams, crowded stops, and low-reach neighborhoods pop!
-            dummy.scale.set(0, 0, 0);
-            dummy.updateMatrix();
-            this.lensMesh.setMatrixAt(idx, dummy.matrix);
-            continue;
-          }
-          if (cap > 0 && riders >= cap * 0.95) {
+            lensPainted = false;
+          } else if (cap > 0 && riders >= cap * 0.95) {
             // Overcrowded transit stop pulses red/orange
             col.setHex(riders > cap * 1.1 ? 0xdc2626 : 0xf97316);
           } else if (traffic >= 60) {
@@ -395,7 +492,6 @@ export class OverlayRenderer {
             else lerpColor(cHot, cYellow, r * 2, col);
           }
         } else if (lens === 'energy') {
-          const t = world.tiles[idx];
           if (
             t.infra === 'solar_array' ||
             t.infra === 'wind_turbine' ||
@@ -409,40 +505,25 @@ export class OverlayRenderer {
           } else if (t.zone !== 'none' || t.infra !== 'none') {
             col.setHex(t.powered ? 0x10b981 : 0xef4444); // Powered emerald vs brownout crimson
           } else {
-            dummy.scale.set(0, 0, 0);
-            dummy.updateMatrix();
-            this.lensMesh.setMatrixAt(idx, dummy.matrix);
-            continue;
+            lensPainted = false;
           }
         } else if (lens === 'civic') {
           // True transit & road-network Civic Reach (Clinic, Eco-School, Resilience Depot)
-          const t = world.tiles[idx];
           const hasClinic = world.clinicAccess[idx] >= 25;
           const hasSchool = world.schoolAccess[idx] >= 25;
           const hasDepot = world.depotAccess[idx] >= 25;
           const covCount = (hasClinic ? 1 : 0) + (hasSchool ? 1 : 0) + (hasDepot ? 1 : 0);
           const isBuilt = t.zone !== 'none' || t.infra !== 'none' || t.network !== 'none';
           if (covCount === 0 && !isBuilt) {
-            // Do not paint empty wild countryside bright red; reserve red for unserved populated/built tiles!
-            dummy.scale.set(0, 0, 0);
-            dummy.updateMatrix();
-            this.lensMesh.setMatrixAt(idx, dummy.matrix);
-            continue;
-          }
-          if (covCount >= 3) col.setHex(0x10b981);
+            lensPainted = false;
+          } else if (covCount >= 3) col.setHex(0x10b981);
           else if (covCount === 2) col.setHex(0x0ea5e9);
           else if (covCount === 1) col.setHex(hasSchool ? 0x6366f1 : 0xf59e0b);
           else col.setHex(0xef4444);
         } else if (lens === 'wealth') {
-          const t = world.tiles[idx];
           if (t.zone === 'none') {
-            dummy.scale.set(0, 0, 0);
-            dummy.updateMatrix();
-            this.lensMesh.setMatrixAt(idx, dummy.matrix);
-            if (this.wealthRoofMesh) this.wealthRoofMesh.setMatrixAt(idx, dummy.matrix);
-            continue;
-          }
-          if (t.tier === 0) {
+            lensPainted = false;
+          } else if (t.tier === 0) {
             col.setHex(0x94a3b8);
           } else {
             const w = getTileWealth(t);
@@ -465,17 +546,22 @@ export class OverlayRenderer {
           else lerpColor(cHot, cYellow, lv * 2, col);
         }
 
-        const { wx, wz } = tileWorldCenter(x, y, size);
-        dummy.position.set(wx, tileTopY(elev) + (lens === 'wealth' ? 0.068 : 0.055), wz);
-        const s = lens === 'wealth' ? 1.05 : 1;
-        dummy.scale.set(s, 1, s);
-        dummy.updateMatrix();
-        this.lensMesh.setMatrixAt(idx, dummy.matrix);
-        this.lensMesh.setColorAt(idx, col);
+        if (lensPainted) {
+          const boldLens = lens === 'wealth' || lens === 'zones';
+          dummy.position.set(wx, tileTopY(elev) + (boldLens ? 0.068 : 0.055), wz);
+          const s = boldLens ? 1.04 : 1;
+          dummy.scale.set(s, 1, s);
+          dummy.updateMatrix();
+          this.lensMesh.setMatrixAt(idx, dummy.matrix);
+          this.lensMesh.setColorAt(idx, col);
+        } else {
+          dummy.scale.set(0, 0, 0);
+          dummy.updateMatrix();
+          this.lensMesh.setMatrixAt(idx, dummy.matrix);
+        }
 
-        if (lens === 'wealth' && this.wealthRoofMesh) {
-          const t = world.tiles[idx];
-          if (t.zone !== 'none' && t.tier > 0) {
+        if (showRoofCaps && this.wealthRoofMesh) {
+          if (elev > 0 && t.zone !== 'none' && t.tier > 0 && (visible || zoningActive)) {
             const roofH =
               t.zone === 'commercial_hub'
                 ? 0.68 + t.tier * 0.42
@@ -484,12 +570,14 @@ export class OverlayRenderer {
                   : t.zone === 'eco_industry'
                     ? 0.42 + t.tier * 0.18
                     : 0.42 + t.tier * 0.22;
-            const capScale = t.tier >= 3 ? 1.08 : 0.92;
+            const isFullCap = lens === 'wealth' || lens === 'zones';
+            const capScale = isFullCap ? (t.tier >= 3 ? 1.08 : 0.92) : 0.56;
+            const capColor = lens === 'wealth' ? col : zoneCol.setHex(ZONE_LENS_HEX[t.zone]);
             roofDummy.position.set(wx, tileTopY(elev) + roofH + 0.08, wz);
             roofDummy.scale.set(capScale, 1, capScale);
             roofDummy.updateMatrix();
             this.wealthRoofMesh.setMatrixAt(idx, roofDummy.matrix);
-            this.wealthRoofMesh.setColorAt(idx, col);
+            this.wealthRoofMesh.setColorAt(idx, capColor);
           } else {
             roofDummy.scale.set(0, 0, 0);
             roofDummy.updateMatrix();
@@ -499,12 +587,17 @@ export class OverlayRenderer {
       }
     }
 
-    (this.lensMesh.material as THREE.MeshBasicMaterial).opacity = lens === 'wealth' ? 0.78 : 0.62;
+    (this.lensMesh.material as THREE.MeshBasicMaterial).opacity =
+      lens === 'wealth' || lens === 'zones' ? 0.78 : 0.62;
     this.lensMesh.instanceMatrix.needsUpdate = true;
     if (this.lensMesh.instanceColor) this.lensMesh.instanceColor.needsUpdate = true;
-    if (lens === 'wealth' && this.wealthRoofMesh) {
+    if (showRoofCaps && this.wealthRoofMesh) {
       this.wealthRoofMesh.instanceMatrix.needsUpdate = true;
       if (this.wealthRoofMesh.instanceColor) this.wealthRoofMesh.instanceColor.needsUpdate = true;
+    }
+    if (showZoneFrames && this.zoneFrameMesh) {
+      this.zoneFrameMesh.instanceMatrix.needsUpdate = true;
+      if (this.zoneFrameMesh.instanceColor) this.zoneFrameMesh.instanceColor.needsUpdate = true;
     }
 
     // Stormwater lens: draw clean downhill runoff arrows on active runoff, major watershed channels,
@@ -1200,6 +1293,10 @@ export class OverlayRenderer {
     if (this.wealthRoofMesh) {
       this.wealthRoofMesh.geometry.dispose();
       (this.wealthRoofMesh.material as THREE.Material).dispose();
+    }
+    if (this.zoneFrameMesh) {
+      this.zoneFrameMesh.geometry.dispose();
+      (this.zoneFrameMesh.material as THREE.Material).dispose();
     }
     this.hoverFrame.geometry.dispose();
     (this.hoverFrame.material as THREE.Material).dispose();

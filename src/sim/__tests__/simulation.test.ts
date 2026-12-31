@@ -259,9 +259,10 @@ describe('Clean Energy Grid & Organic Transit-Oriented Growth', () => {
     applyToolToTile(world, 8, 7, 'tram_stop', { free: true });
     applyToolToTile(world, 7, 8, 'sponge_park', { free: true });
 
-    // Two identical mixed-use tiles: one height-capped at Tier 1, one uncapped (Tier 4)
+    // Two identical mixed-use tiles: one height-capped at Tier 1, one uncapped (Tier 4), plus Eco-Industry on the Cargo Tramway for goods supply
     applyToolToTile(world, 6, 6, 'mixed_use', { free: true });
     applyToolToTile(world, 8, 6, 'mixed_use', { free: true });
+    applyToolToTile(world, 10, 6, 'eco_industry', { free: true });
     applyToolToTile(world, 6, 6, 'height_cap', { heightCapValue: 1 });
 
     recomputeFlowGraph(world);
@@ -2059,7 +2060,7 @@ describe('Pass B Deep Loop: Parcels, Milestones, Landmarks, Trade, Dilemmas, Sce
     }
   });
 
-  it('requires goodsAccess >= 20 for Tier 2-4 commercial_hub and Tier 3-4 mixed_use upgrades, unblocking via Street, Cargo Tramway, or Plaza-off-freight', () => {
+  it('requires goodsAccess >= 20 for Tier 2-4 commercial_hub and mixed_use upgrades, unblocking via Street, Cargo Tramway, or Plaza-off-freight', () => {
     const w = createEmptyWorld('river_delta', 808, 18);
     w.elevation.fill(2);
     applyToolToTile(w, 1, 1, 'wind_turbine', { free: true });
@@ -2096,14 +2097,17 @@ describe('Pass B Deep Loop: Parcels, Milestones, Landmarks, Trade, Dilemmas, Sce
     refreshDerivedSystems(w, true);
     stepGrowth(w);
 
-    // Commercial Tier 2 blocked by missing goods delivery, while Mixed-Use Tier 1->2 still succeeds on pure Bikeway
+    // Both Commercial AND Mixed-Use Tier 1->2 are blocked by missing goods delivery when goodsAccess < 20
     expect(w.goodsAccess[commIdx]).toBe(0);
+    expect(w.goodsAccess[mixedIdx]).toBe(0);
     expect(w.customerAccess[commIdx]).toBeGreaterThanOrEqual(36);
     expect(w.tiles[commIdx].tier).toBe(1);
     expect(w.tiles[commIdx].bottlenecks?.some((b) => b.includes('Needs goods delivery'))).toBe(true);
-    expect(w.tiles[mixedIdx].tier).toBe(2);
+    expect(w.tiles[mixedIdx].tier).toBe(1);
+    expect(w.tiles[mixedIdx].bottlenecks?.some((b) => b.includes('Needs goods delivery'))).toBe(true);
 
-    // Mixed-Use Tier 2->3 and Commercial Tier 2->3 & 3->4 are blocked when goodsAccess < 20
+    // Mixed-Use Tier 2->3 and Commercial Tier 2->3 & 3->4 are also blocked when goodsAccess < 20
+    w.tiles[mixedIdx].tier = 2;
     w.tiles[mixedIdx].growthProgress = 99;
     w.tiles[commIdx].tier = 2;
     w.tiles[commIdx].growthProgress = 99;
@@ -2134,13 +2138,23 @@ describe('Pass B Deep Loop: Parcels, Milestones, Landmarks, Trade, Dilemmas, Sce
 
     w.tiles[commIdx].tier = 1;
     w.tiles[commIdx].growthProgress = 99;
-    w.tiles[mixedIdx].tier = 2;
+    w.tiles[mixedIdx].tier = 1;
     w.tiles[mixedIdx].growthProgress = 99;
     refreshDerivedSystems(w, false);
     stepGrowth(w);
     expect(w.goodsAccess[commIdx]).toBeGreaterThanOrEqual(20);
     expect(w.goodsAccess[mixedIdx]).toBeGreaterThanOrEqual(20);
     expect(w.tiles[commIdx].tier).toBe(2);
+    expect(w.tiles[mixedIdx].tier).toBe(2);
+
+    // Clicking Mixed-Use in Route Query traces incoming freight/e-cargo deliveries from Eco-Industry!
+    const mixedQuery = queryTileRoutes(w, mixedIdx);
+    expect(mixedQuery.byMode.freight).toBeGreaterThan(0);
+    expect(mixedQuery.routes.some((r) => r.purpose === 'freight' && r.toIdx === mixedIdx)).toBe(true);
+
+    // Also unblocks Mixed-Use Tier 2 -> Tier 3 once supplied
+    w.tiles[mixedIdx].growthProgress = 99;
+    stepGrowth(w);
     expect(w.tiles[mixedIdx].tier).toBe(3);
 
     // Also unblocks Tier 3 -> Tier 4 when Plaza-off-freight delivers goods

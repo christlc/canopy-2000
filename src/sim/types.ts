@@ -66,6 +66,7 @@ export const WEALTH_LABELS: Record<WealthTier, string> = {
 
 export type LensType =
   | 'none'
+  | 'zones'
   | 'thermal'
   | 'stormwater'
   | 'reach'
